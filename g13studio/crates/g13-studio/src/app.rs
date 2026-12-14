@@ -884,6 +884,7 @@ impl StudioApp {
             ui.label("Deadzone");
             ui.add(egui::Slider::new(&mut p.stick_deadzone, 10..=120));
         });
+        theme::toggle(ui, &mut p.stick_button_mode, "Button mode");
     }
 
     // ------------------------------------------------------ settings window

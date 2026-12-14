@@ -122,6 +122,8 @@ pub fn decode_report(data: &[u8]) -> Option<InputState> {
 pub struct StickTracker {
     center: Option<(i32, i32)>,
     outside: bool,
+    /// Button mode: the one direction currently on.
+    single: Option<G13Key>,
 }
 
 impl StickTracker {
@@ -134,8 +136,10 @@ impl StickTracker {
         self.center.map(|(x, y)| (x as u8, y as u8))
     }
 
-    /// Returns the set of active directions for this sample.
-    pub fn update(&mut self, x: u8, y: u8, deadzone: u8) -> Vec<G13Key> {
+    /// Returns the set of active directions for this sample. With `one_dir`, at most
+    /// one: the direction nearest the stick, which only hands over to a neighbour
+    /// once that one is clearly nearer (so the corners don't flicker).
+    pub fn update(&mut self, x: u8, y: u8, deadzone: u8, one_dir: bool) -> Vec<G13Key> {
         let (cx, cy) = *self.center.get_or_insert((x as i32, y as i32));
         let (dx, dy) = (x as i32 - cx, y as i32 - cy);
         let dist = ((dx * dx + dy * dy) as f32).sqrt();
@@ -146,11 +150,22 @@ impl StickTracker {
             self.outside = dist > press;
         }
         if !self.outside {
+            self.single = None;
             return Vec::new();
         }
+        let dirs = [(StickUp, -dy), (StickDown, dy), (StickLeft, -dx), (StickRight, dx)];
+        if one_dir {
+            let comp = |k: G13Key| dirs.iter().find(|(d, _)| *d == k).map_or(0, |(_, v)| *v) as f32;
+            let (best, best_v) = dirs.iter().map(|(k, v)| (*k, *v as f32)).fold((StickUp, f32::MIN), |a, b| if b.1 > a.1 { b } else { a });
+            let keep = self.single.filter(|k| comp(*k) > 0.0 && comp(*k) >= best_v * 0.8);
+            let k = keep.unwrap_or(best);
+            self.single = Some(k);
+            return vec![k];
+        }
+        self.single = None;
         // A direction counts within 67.5° of its axis: 8 equal sectors.
         let min = dist * 0.3827; // sin(22.5°)
-        [(StickUp, -dy), (StickDown, dy), (StickLeft, -dx), (StickRight, dx)]
+        dirs
             .into_iter()
             .filter(|(_, v)| *v as f32 > min)
             .map(|(k, _)| k)
@@ -175,21 +190,35 @@ mod tests {
     }
 
     #[test]
+    fn stick_button_mode() {
+        let mut t = StickTracker::default();
+        assert!(t.update(132, 141, 50, true).is_empty());
+        // A diagonal leaning right gives Right only.
+        assert_eq!(t.update(190, 100, 50, true), vec![StickRight]);
+        // Swinging past 45° up keeps Right until Up is clearly nearer.
+        assert_eq!(t.update(175, 95, 50, true), vec![StickRight]);
+        assert_eq!(t.update(160, 70, 50, true), vec![StickUp]);
+        // Back to centre and straight down.
+        assert!(t.update(132, 141, 50, true).is_empty());
+        assert_eq!(t.update(130, 220, 50, true), vec![StickDown]);
+    }
+
+    #[test]
     fn stick_hysteresis() {
         let mut t = StickTracker::default();
-        assert!(t.update(132, 141, 50).is_empty());
-        assert_eq!(t.update(200, 141, 50), vec![StickRight]);
-        assert_eq!(t.update(170, 141, 50), vec![StickRight]); // inside release band
-        assert!(t.update(150, 141, 50).is_empty());
-        assert_eq!(t.update(132, 60, 50), vec![StickUp]);
+        assert!(t.update(132, 141, 50, false).is_empty());
+        assert_eq!(t.update(200, 141, 50, false), vec![StickRight]);
+        assert_eq!(t.update(170, 141, 50, false), vec![StickRight]); // inside release band
+        assert!(t.update(150, 141, 50, false).is_empty());
+        assert_eq!(t.update(132, 60, 50, false), vec![StickUp]);
         // Round deadzone: 40,40 off centre is 56 away, so it counts (a square one wouldn't), as a diagonal.
-        assert!(t.update(132, 141, 50).is_empty());
-        assert_eq!(t.update(172, 101, 50), vec![StickUp, StickRight]);
+        assert!(t.update(132, 141, 50, false).is_empty());
+        assert_eq!(t.update(172, 101, 50, false), vec![StickUp, StickRight]);
         // 35,35 is 49.5 away: still inside.
-        t.update(132, 141, 50);
-        assert!(t.update(167, 176, 50).is_empty());
+        t.update(132, 141, 50, false);
+        assert!(t.update(167, 176, 50, false).is_empty());
         // Slightly off-axis still counts as one direction.
-        assert_eq!(t.update(200, 150, 50), vec![StickRight]);
+        assert_eq!(t.update(200, 150, 50, false), vec![StickRight]);
     }
 
     #[test]

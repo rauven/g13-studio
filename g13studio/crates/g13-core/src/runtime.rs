@@ -210,8 +210,9 @@ impl State {
 
     fn on_input(&mut self, input: InputState) {
         let deadzone = self.profile.as_ref().map_or(50, |p| p.stick_deadzone);
+        let one_dir = self.profile.as_ref().is_some_and(|p| p.stick_button_mode);
         let mut now_down: HashSet<G13Key> = input.buttons.iter().copied().collect();
-        now_down.extend(self.stick.update(input.stick_x, input.stick_y, deadzone));
+        now_down.extend(self.stick.update(input.stick_x, input.stick_y, deadzone, one_dir));
         let s = (input.stick_x, input.stick_y);
         if s != self.last_stick {
             self.last_stick = s;

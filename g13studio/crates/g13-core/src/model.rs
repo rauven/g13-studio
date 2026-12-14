@@ -19,6 +19,9 @@ pub struct Profile {
     pub script: String,
     /// Stick deflection (0–127) before a direction counts as pressed.
     pub stick_deadzone: u8,
+    /// Button mode: the stick acts as four buttons, only one on at a time (a
+    /// diagonal picks the nearer direction instead of pressing both).
+    pub stick_button_mode: bool,
 }
 
 impl Default for Profile {
@@ -31,6 +34,7 @@ impl Default for Profile {
             banks: Default::default(),
             script: String::new(),
             stick_deadzone: 50,
+            stick_button_mode: false,
         }
     }
 }

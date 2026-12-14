@@ -276,8 +276,15 @@ pub fn picture(ui: &mut egui::Ui, inp: &PictureInput) -> PictureOutput {
         let rr = r * scale;
         painter.circle(c, rr, pal.card(), Stroke::new(1.0, pal.border_strong()));
         let faint = Stroke::new(1.0, pal.border());
-        painter.line_segment([c - vec2(rr, 0.0), c + vec2(rr, 0.0)], faint);
-        painter.line_segment([c - vec2(0.0, rr), c + vec2(0.0, rr)], faint);
+        if inp.profile.stick_button_mode {
+            // Four sectors split on the diagonals: one direction at a time.
+            let d = rr * std::f32::consts::FRAC_1_SQRT_2;
+            painter.line_segment([c - vec2(d, d), c + vec2(d, d)], faint);
+            painter.line_segment([c - vec2(d, -d), c + vec2(d, -d)], faint);
+        } else {
+            painter.line_segment([c - vec2(rr, 0.0), c + vec2(rr, 0.0)], faint);
+            painter.line_segment([c - vec2(0.0, rr), c + vec2(0.0, rr)], faint);
+        }
         // A wedge at the rim for each direction, lit while it is on.
         for (key, dir) in [(StickUp, vec2(0.0, -1.0)), (StickDown, vec2(0.0, 1.0)),
                            (StickLeft, vec2(-1.0, 0.0)), (StickRight, vec2(1.0, 0.0))] {
