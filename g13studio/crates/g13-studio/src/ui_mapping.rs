@@ -492,37 +492,46 @@ fn macro_editor(ui: &mut egui::Ui, steps: &mut Vec<MacroStep>, st: &mut EditorSt
     let mut action: Option<(usize, i32)> = None; // (index, -1 up / +1 down / 0 delete)
     egui::ScrollArea::vertical().id_salt("macro-steps").max_height(ui.available_height().max(120.0)).auto_shrink([false, true])
         .show(ui, |ui| {
-            egui::Grid::new("macro-grid").num_columns(5).spacing([8.0, 4.0]).striped(true).show(ui, |ui| {
-                if !steps.is_empty() {
-                    let head = |t: &str| RichText::new(t).size(12.0).color(pal.muted());
-                    ui.label("");
-                    ui.label(head("Step"));
-                    ui.label("");
-                    ui.label(head("Delay"));
-                    ui.end_row();
-                }
-                for (i, step) in steps.iter_mut().enumerate() {
-                    ui.label(RichText::new(format!("{}", i + 1)).color(pal.faint()).monospace());
-                    let mut kind = step.op.kind();
-                    egui::ComboBox::from_id_salt(("step-kind", i)).selected_text(kind).width(108.0).show_ui(ui, |ui| {
-                        for k in StepOp::KINDS {
-                            ui.selectable_value(&mut kind, k, k);
-                        }
+            // Each step is a row; its delay sits under it, like a timeline.
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for (i, step) in steps.iter_mut().enumerate() {
+                egui::Frame::new()
+                    .fill(pal.card())
+                    .stroke(egui::Stroke::new(1.0, pal.border()))
+                    .corner_radius(6)
+                    .inner_margin(egui::Margin { left: 8, right: 4, top: 3, bottom: 3 })
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width() - 10.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!("{:>2}", i + 1)).color(pal.faint()).monospace());
+                            let mut kind = step.op.kind();
+                            egui::ComboBox::from_id_salt(("step-kind", i)).selected_text(kind).width(108.0).show_ui(ui, |ui| {
+                                for k in StepOp::KINDS {
+                                    ui.selectable_value(&mut kind, k, k);
+                                }
+                            });
+                            if kind != step.op.kind() {
+                                step.op = StepOp::default_for(kind);
+                            }
+                            step_params(ui, i, &mut step.op);
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 0.0;
+                                if theme::small_icon_button(ui, Icon::Close, "Delete step").clicked() { action = Some((i, 0)); }
+                                if theme::small_icon_button(ui, Icon::Down, "Move down").clicked() { action = Some((i, 1)); }
+                                if theme::small_icon_button(ui, Icon::Up, "Move up").clicked() { action = Some((i, -1)); }
+                            });
+                        });
                     });
-                    if kind != step.op.kind() {
-                        step.op = StepOp::default_for(kind);
-                    }
-                    ui.horizontal(|ui| step_params(ui, i, &mut step.op));
-                    ms(ui, &mut step.delay_ms, 600_000);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 0.0;
-                        if theme::small_icon_button(ui, Icon::Up, "Move up").clicked() { action = Some((i, -1)); }
-                        if theme::small_icon_button(ui, Icon::Down, "Move down").clicked() { action = Some((i, 1)); }
-                        if theme::small_icon_button(ui, Icon::Close, "Delete step").clicked() { action = Some((i, 0)); }
+                ui.horizontal(|ui| {
+                    ui.add_space(34.0);
+                    ui.label(RichText::new("Delay").size(12.5).color(pal.muted()));
+                    ui.scope(|ui| {
+                        ui.visuals_mut().override_text_color = Some(if step.delay_ms > 0 { pal.accent() } else { pal.faint() });
+                        ui.spacing_mut().interact_size.y = 22.0;
+                        ms(ui, &mut step.delay_ms, 600_000);
                     });
-                    ui.end_row();
-                }
-            });
+                });
+            }
         });
     match action {
         Some((i, 0)) => { steps.remove(i); }

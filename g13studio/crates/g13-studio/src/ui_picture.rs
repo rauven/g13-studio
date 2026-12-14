@@ -1,7 +1,7 @@
 //! The interactive G13 picture: live key presses, stick position, mappings.
 
 use crate::theme::Pal;
-use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind};
 use g13_core::keys::G13Key::{self, *};
 use g13_core::model::Profile;
 use std::collections::HashSet;
@@ -28,15 +28,15 @@ fn layout() -> Vec<(G13Key, [f32; 4], &'static str)> {
     ];
     for (r, (keys, off)) in rows.iter().enumerate() {
         for (c, k) in keys.iter().enumerate() {
-            v.push((*k, [24.0 + (c as f32 + off) * 62.0, 170.0 + r as f32 * 54.0, 56.0, 46.0], k.name()));
+            v.push((*k, [24.0 + (c as f32 + off) * 62.0, 166.0 + r as f32 * 56.0, 56.0, 50.0], k.name()));
         }
     }
-    v.push((BD, [110.0, 88.0, 46.0, 26.0], "BD"));
+    v.push((BD, [104.0, 92.0, 46.0, 24.0], "BD"));
     for (i, k) in [L1, L2, L3, L4].iter().enumerate() {
-        v.push((*k, [170.0 + i as f32 * 56.0, 88.0, 50.0, 26.0], k.name()));
+        v.push((*k, [162.0 + i as f32 * 60.0, 92.0, 54.0, 24.0], k.name()));
     }
     for (i, k) in [M1, M2, M3, MR].iter().enumerate() {
-        v.push((*k, [170.0 + i as f32 * 56.0, 124.0, 50.0, 30.0], k.name()));
+        v.push((*k, [162.0 + i as f32 * 60.0, 124.0, 54.0, 28.0], k.name()));
     }
     // Around the stick, like callouts: each direction, the press and both thumb buttons
     // get a box showing what they do.
@@ -73,15 +73,6 @@ pub struct PictureOutput {
     pub double_clicked: Option<G13Key>,
 }
 
-fn truncate(s: &str, max_chars: usize) -> String {
-    if s.chars().count() <= max_chars {
-        s.to_string()
-    } else {
-        let t: String = s.chars().take(max_chars.saturating_sub(1)).collect();
-        format!("{t}…")
-    }
-}
-
 /// Draws the picture, scaled to fit the space it's given.
 pub fn picture(ui: &mut egui::Ui, inp: &PictureInput) -> PictureOutput {
     let pal = Pal::of(ui);
@@ -96,16 +87,35 @@ pub fn picture(ui: &mut egui::Ui, inp: &PictureInput) -> PictureOutput {
     let font = |s: f32| FontId::proportional(s * scale.min(1.25));
     let mut out = PictureOutput::default();
 
-    // Body and LCD.
-    painter.rect(body, 24.0 * scale, pal.subtle(), Stroke::new(1.0, pal.border()), StrokeKind::Inside);
-    let lcd = rect([170.0, 18.0, 218.0, 58.0]);
-    let (lcd_fill, lcd_text) = if pal.dark {
-        (Color32::from_rgb(0x12, 0x14, 0x18), Color32::from_rgb(0xD6, 0xDC, 0xE4))
-    } else {
-        (Color32::from_rgb(0xDF, 0xE4, 0xEA), Color32::from_rgb(0x2A, 0x2F, 0x37))
+    // Body: the LCD housing on top, the keypad, and the stick wing, drawn as one shape.
+    let _ = body;
+    let shell = if pal.dark { Color32::from_rgb(0x16, 0x1D, 0x26) } else { Color32::from_rgb(0xE2, 0xE8, 0xEF) };
+    let at = |x: f32, y: f32| pos2(o.x + x * scale, o.y + y * scale);
+    // The LCD housing widens towards the keypad, like the real one.
+    painter.add(egui::Shape::convex_polygon(
+        vec![at(152.0, 24.0), at(436.0, 24.0), at(446.0, 160.0), at(112.0, 160.0)], shell, Stroke::NONE));
+    painter.rect_filled(rect([152.0, 0.0, 284.0, 56.0]), 24.0 * scale, shell);
+    let keypad = [0.0, 150.0, 470.0, 248.0];
+    let wing = [204.0, 268.0, 430.0, 184.0];
+    painter.rect_filled(rect(keypad), 26.0 * scale, shell);
+    painter.rect_filled(rect(wing), 26.0 * scale, shell);
+    // Round the inside corners where the parts meet.
+    let bg = pal.bg();
+    let fillet = |p: Pos2, dx: f32, dy: f32| {
+        let r = 18.0 * scale;
+        let q = p + vec2(dx * r, dy * r);
+        painter.rect_filled(Rect::from_two_pos(p, q), 0.0, shell);
+        painter.circle_filled(q, r, bg);
     };
-    painter.rect(lcd, 6.0 * scale, lcd_fill, Stroke::new(1.0, pal.border()), StrokeKind::Inside);
-    painter.text(lcd.center(), Align2::CENTER_CENTER, truncate(&inp.profile.name, 22), font(13.0), lcd_text);
+    fillet(at(keypad[0] + keypad[2], wing[1]), 1.0, -1.0);
+    fillet(at(wing[0], keypad[1] + keypad[3]), -1.0, 1.0);
+    // LCD: what the G13's screen shows, tinted by this bank's backlight colour.
+    let lcd = rect([168.0, 16.0, 240.0, 64.5]);
+    let bezel = lcd.expand(5.0 * scale);
+    painter.rect(bezel, 8.0 * scale, if pal.dark { Color32::from_rgb(0x0A, 0x0E, 0x13) } else { Color32::from_rgb(0x2A, 0x31, 0x3A) },
+                 Stroke::NONE, StrokeKind::Inside);
+    let tex = lcd_texture(ui.ctx(), &inp.profile.name, inp.bank, inp.profile.colors[inp.bank.min(2)]);
+    painter.image(tex.id(), lcd, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     // Too small to read names on the keys: show just the key, names stay in tooltips.
     // Names need some room; below this the key shows only its own name (tooltips still tell).
     let show_names = scale >= 0.5;
@@ -137,8 +147,16 @@ pub fn picture(ui: &mut egui::Ui, inp: &PictureInput) -> PictureOutput {
         } else if resp.hovered() {
             (pal.hover(), Stroke::new(1.0, pal.border_strong()))
         } else {
-            (pal.surface(), Stroke::new(1.0, if mapped { pal.border_strong() } else { pal.border() }))
+            (keycap(pal), Stroke::new(1.0, if mapped { pal.border_strong() } else { pal.border() }))
         };
+        if selected && !pressed {
+            // A soft glow around the selected key.
+            for (i, a) in [(3.0, 50u8), (6.0, 26), (9.0, 12)] {
+                let c = pal.accent();
+                painter.rect(kr.expand(i * scale * 0.6), (7.0 + i) * scale, Color32::TRANSPARENT,
+                             Stroke::new(2.0 * scale, Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)), StrokeKind::Outside);
+            }
+        }
         painter.rect(kr, 7.0 * scale, fill, stroke, StrokeKind::Inside);
 
         // Mapped keys read in full text colour; unmapped keys are faint.
@@ -155,7 +173,7 @@ pub fn picture(ui: &mut egui::Ui, inp: &PictureInput) -> PictureOutput {
         if big {
             match mapping {
                 Some(m) if show_names => {
-                    painter.text(kr.left_top() + vec2(6.0, 4.0) * scale, Align2::LEFT_TOP, label, min_font(10.0, 8.5),
+                    painter.text(kr.left_top() + vec2(6.0, 3.0) * scale, Align2::LEFT_TOP, label, min_font(10.0, 8.5),
                                  if pressed { Color32::WHITE } else { pal.muted() });
                     // The name, centred on up to two lines: use the largest size where it fits
                     // without splitting a word, else the smallest size, shortened with "…".
@@ -186,7 +204,9 @@ pub fn picture(ui: &mut egui::Ui, inp: &PictureInput) -> PictureOutput {
                         }
                     }
                     let g = g.unwrap_or_else(|| layout(base * 0.76));
-                    let top = kr.center().y + 5.0 * scale - g.size().y / 2.0;
+                    // Under the key's own name, centred in the space left.
+                    let room_top = kr.top() + 16.0 * scale;
+                    let top = (room_top + (kr.bottom() - room_top - g.size().y) / 2.0).max(room_top - 2.0 * scale);
                     painter.galley(pos2(kr.center().x, top), g, name_c);
                 }
                 _ => {
@@ -260,17 +280,54 @@ pub fn picture(ui: &mut egui::Ui, inp: &PictureInput) -> PictureOutput {
     let pressed = inp.pressed.contains(&StickPress);
     let selected = inp.selected == Some(StickPress);
     let ring = if selected { Stroke::new(2.0, pal.accent()) } else { Stroke::new(1.0, pal.border_strong()) };
-    painter.circle(c, r, if selected { pal.accent_bg() } else { pal.surface() }, ring);
+    painter.circle(c, r, if selected { pal.accent_bg() } else { keycap(pal) }, ring);
     // The deadzone: the stick must leave this circle before a direction counts.
     let dz = inp.profile.stick_deadzone as f32 / 128.0 * r;
     let (cx, cy) = inp.stick_center.unwrap_or((128, 128));
     let center_off = vec2((cx as f32 - 128.0) / 128.0, (cy as f32 - 128.0) / 128.0) * r;
     painter.circle_stroke(c + center_off, dz, Stroke::new(1.0, pal.border()));
-    let pos = vec2((inp.stick.0 as f32 - 128.0) / 128.0, (inp.stick.1 as f32 - 128.0) / 128.0) * (r - 11.0 * scale);
-    painter.circle(c + pos, 10.0 * scale, if pressed { pal.accent() } else { pal.border() },
+    let pos = vec2((inp.stick.0 as f32 - 128.0) / 128.0, (inp.stick.1 as f32 - 128.0) / 128.0) * (r - 13.0 * scale);
+    let knob = if pal.dark { Color32::from_rgb(0x3A, 0x45, 0x53) } else { Color32::from_rgb(0x9A, 0xA6, 0xB3) };
+    painter.circle(c + pos, 12.0 * scale, if pressed { pal.accent() } else { knob },
                    Stroke::new(1.0, if pressed { pal.accent() } else { pal.border_strong() }));
+    painter.circle_stroke(c + pos, 7.0 * scale, Stroke::new(1.0, if pressed { Color32::WHITE } else { pal.border_strong() }));
     if let Some(m) = inp.profile.mapping(inp.bank, StickPress) {
         sresp.on_hover_text(format!("Stick press — {}", m.display_name()));
     }
     out
+}
+
+/// Key cap fill.
+fn keycap(pal: Pal) -> Color32 {
+    if pal.dark { Color32::from_rgb(0x1C, 0x23, 0x2D) } else { Color32::WHITE }
+}
+
+/// The LCD as the G13 shows it, as a texture: dark pixels on the backlight colour.
+/// Cached until the name, bank or colour changes.
+fn lcd_texture(ctx: &egui::Context, name: &str, bank: usize, color: [u8; 3]) -> egui::TextureHandle {
+    type Cached = (String, usize, [u8; 3], egui::TextureHandle);
+    let id = egui::Id::new("lcd-preview");
+    if let Some((n, b, c, t)) = ctx.data(|d| d.get_temp::<Cached>(id)) {
+        if n == name && b == bank && c == color {
+            return t;
+        }
+    }
+    let canvas = g13_platform::lcd::profile_screen(name, bank);
+    // A backlight that is off or very dark still needs to read as a screen.
+    let lum = color[0] as u32 * 3 + color[1] as u32 * 6 + color[2] as u32;
+    let back = if lum < 600 { [0x8A, 0x96, 0xA4] } else { color };
+    let bg = Color32::from_rgb(back[0], back[1], back[2]);
+    let on = Color32::from_rgb(back[0] / 8, back[1] / 8, back[2] / 8);
+    let (w, h) = (g13_platform::lcd::WIDTH, g13_platform::lcd::HEIGHT);
+    let mut img = egui::ColorImage::new([w, h], vec![bg; w * h]);
+    for y in 0..h {
+        for x in 0..w {
+            if canvas.get(x, y) {
+                img.pixels[y * w + x] = on;
+            }
+        }
+    }
+    let tex = ctx.load_texture("lcd-preview", img, egui::TextureOptions::NEAREST);
+    ctx.data_mut(|d| d.insert_temp::<Cached>(id, (name.to_string(), bank, color, tex.clone())));
+    tex
 }

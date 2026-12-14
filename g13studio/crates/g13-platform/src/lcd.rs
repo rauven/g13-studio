@@ -17,6 +17,10 @@ impl Default for Canvas {
 }
 
 impl Canvas {
+    pub fn get(&self, x: usize, y: usize) -> bool {
+        x < WIDTH && y < HEIGHT && self.px[y * WIDTH + x]
+    }
+
     pub fn set(&mut self, x: i32, y: i32) {
         if (0..WIDTH as i32).contains(&x) && (0..HEIGHT as i32).contains(&y) {
             self.px[y as usize * WIDTH + x as usize] = true;
@@ -82,7 +86,10 @@ pub fn profile_screen(name: &str, bank: usize) -> Canvas {
     let Some(font) = font() else { return c };
     let bank_text = format!("M{}", bank + 1);
     let bank_px = 11.0;
-    c.text(font, &bank_text, bank_px, WIDTH as f32 - 4.0 - text_width(font, &bank_text, bank_px) / 2.0, HEIGHT as f32 - 12.0);
+    let ascent = font.horizontal_line_metrics(bank_px).map_or(bank_px * 0.8, |m| m.ascent);
+    // Baseline on the last row.
+    c.text(font, &bank_text, bank_px, WIDTH as f32 - 3.0 - text_width(font, &bank_text, bank_px) / 2.0,
+           HEIGHT as f32 - 1.0 - ascent);
     let max_w = WIDTH as f32 - 6.0;
     let area_h = HEIGHT as f32 - 12.0;
     let name = name.trim();

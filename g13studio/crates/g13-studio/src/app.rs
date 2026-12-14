@@ -349,7 +349,9 @@ impl StudioApp {
                     self.settings.output_enabled = out;
                 }
                 ui.add_space(14.0);
-                if connected {
+                // Narrow windows show the connection in the status bar instead.
+                if ui.available_width() < 110.0 {
+                } else if connected {
                     ui.label(RichText::new("Connected").size(13.0).color(pal.good()));
                 } else {
                     ui.label(RichText::new("Not connected").size(13.0).color(RED));
@@ -392,14 +394,18 @@ impl StudioApp {
     // ----------------------------------------------------------- status bar
     fn status_bar(&mut self, ctx: &egui::Context) {
         let pal = Pal::of_ctx(ctx);
-        let (active, reason, lcore, live_bank) = {
+        let (connected, active, reason, lcore, live_bank) = {
             let l = self.shared.live.lock().unwrap();
-            (l.active, l.reason.clone(), l.lcore_running, l.bank)
+            (l.connected, l.active, l.reason.clone(), l.lcore_running, l.bank)
         };
         let frame = egui::Frame::new().fill(pal.surface()).inner_margin(egui::Margin::symmetric(14, 0));
         egui::TopBottomPanel::bottom("status").exact_height(30.0).frame(frame).show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
                 let small = |t: String, c| RichText::new(t).size(12.5).color(c);
+                if !connected {
+                    ui.label(small("Not connected".into(), RED));
+                    ui.add_space(14.0);
+                }
                 let name = active.and_then(|id| self.profiles.iter().find(|p| p.id == id)).map(|p| p.name.clone());
                 let why = match &reason {
                     ActiveReason::Focused(exe) => format!("{exe} is in front"),
