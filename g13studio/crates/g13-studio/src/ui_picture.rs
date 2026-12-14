@@ -1,60 +1,21 @@
-//! The interactive G13 picture: live key presses, stick position, mappings.
+//! The interactive G13 picture: the real device outline (traced from a line
+//! drawing), live key presses, stick position, the LCD and every mapping.
 
+use crate::g13_art::*;
 use crate::theme::Pal;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind};
 use g13_core::keys::G13Key::{self, *};
 use g13_core::model::Profile;
 use std::collections::HashSet;
+use std::sync::OnceLock;
 
+/// Space for the stick and thumb callouts to the right of the device.
+const CALLOUT_X: f32 = ART_W + 24.0;
+const CALLOUT_W: f32 = 210.0;
+const CALLOUT_H: f32 = 32.0;
 /// Size of the picture at scale 1.
-pub const W: f32 = 634.0;
-pub const H: f32 = 452.0;
-/// The stick cluster sits right against the keypad: its left column starts just past
-/// G22 and below G19.
-const STICK: (f32, f32) = (476.0, 346.0);
-const STICK_R: f32 = 34.0;
-/// Size of the labelled boxes around the stick.
-const TAG_W: f32 = 88.0;
-const TAG_H: f32 = 24.0;
-
-/// Key rectangles in design units (x, y, w, h) and their short label.
-fn layout() -> Vec<(G13Key, [f32; 4], &'static str)> {
-    let mut v = Vec::new();
-    let rows: [(&[G13Key], f32); 4] = [
-        (&[G1, G2, G3, G4, G5, G6, G7], 0.0),
-        (&[G8, G9, G10, G11, G12, G13, G14], 0.0),
-        (&[G15, G16, G17, G18, G19], 1.0),
-        (&[G20, G21, G22], 2.0),
-    ];
-    for (r, (keys, off)) in rows.iter().enumerate() {
-        for (c, k) in keys.iter().enumerate() {
-            v.push((*k, [24.0 + (c as f32 + off) * 62.0, 166.0 + r as f32 * 56.0, 56.0, 50.0], k.name()));
-        }
-    }
-    v.push((BD, [104.0, 92.0, 46.0, 24.0], "BD"));
-    for (i, k) in [L1, L2, L3, L4].iter().enumerate() {
-        v.push((*k, [162.0 + i as f32 * 60.0, 92.0, 54.0, 24.0], k.name()));
-    }
-    for (i, k) in [M1, M2, M3, MR].iter().enumerate() {
-        v.push((*k, [162.0 + i as f32 * 60.0, 124.0, 54.0, 28.0], k.name()));
-    }
-    // Around the stick, like callouts: each direction, the press and both thumb buttons
-    // get a box showing what they do.
-    let (sx, sy) = STICK;
-    // Three columns of boxes: left, centre (over and under the stick) and right.
-    let (r, gap) = (STICK_R, 6.0);
-    let mid = sx - TAG_W / 2.0;
-    let left = mid - gap - TAG_W;
-    let right = mid + TAG_W + gap;
-    v.push((StickUp, [mid, sy - r - gap - TAG_H, TAG_W, TAG_H], "Up"));
-    v.push((StickDown, [mid, sy + r + gap, TAG_W, TAG_H], "Down"));
-    v.push((StickLeft, [left, sy - TAG_H / 2.0, TAG_W, TAG_H], "Left"));
-    v.push((StickRight, [right, sy - TAG_H / 2.0, TAG_W, TAG_H], "Right"));
-    v.push((StickPress, [right, sy - r - gap - TAG_H, TAG_W, TAG_H], "Press"));
-    v.push((ThumbLeft, [left, sy + r + gap, TAG_W, TAG_H], "Thumb"));
-    v.push((ThumbDown, [mid, sy + r + gap * 2.0 + TAG_H, TAG_W, TAG_H], "Thumb"));
-    v
-}
+pub const W: f32 = CALLOUT_X + CALLOUT_W;
+pub const H: f32 = ART_H;
 
 pub struct PictureInput<'a> {
     pub profile: &'a Profile,
@@ -73,57 +34,55 @@ pub struct PictureOutput {
     pub double_clicked: Option<G13Key>,
 }
 
+/// The callouts: which key, its tag, and the point on the device it points to.
+fn callouts() -> [(G13Key, &'static str, (f32, f32)); 7] {
+    let ring = STICK_RING_RECT;
+    let (cx, cy) = (ring[0] + ring[2] / 2.0, ring[1] + ring[3] / 2.0);
+    let centroid = |k: G13Key| {
+        let pts = FACES.iter().find(|(f, _)| *f == k).map(|(_, p)| *p).unwrap_or(&[]);
+        let n = pts.len().max(1) as f32;
+        (pts.iter().map(|p| p.0).sum::<f32>() / n, pts.iter().map(|p| p.1).sum::<f32>() / n)
+    };
+    [
+        (StickUp, "Up", (cx, ring[1] + 4.0)),
+        (StickPress, "Press", (cx, cy)),
+        (StickLeft, "Left", (ring[0] + 4.0, cy)),
+        (StickRight, "Right", (ring[0] + ring[2] - 4.0, cy)),
+        (ThumbLeft, "Thumb", centroid(ThumbLeft)),
+        (StickDown, "Down", (cx, ring[1] + ring[3] - 4.0)),
+        (ThumbDown, "Thumb", centroid(ThumbDown)),
+    ]
+}
+
 /// Draws the picture, scaled to fit the space it's given.
 pub fn picture(ui: &mut egui::Ui, inp: &PictureInput) -> PictureOutput {
     let pal = Pal::of(ui);
     let avail = ui.available_size();
-    let scale = (avail.x / W).min(avail.y / H).clamp(0.25, 1.9);
+    let scale = (avail.x / W).min(avail.y / H).clamp(0.2, 2.0);
     let size = vec2(W * scale, H * scale);
     let (outer, _) = ui.allocate_exact_size(vec2(avail.x, avail.y.max(size.y)), Sense::hover());
     let o = outer.center() - size / 2.0;
-    let body = Rect::from_min_size(o, size);
     let painter = ui.painter_at(outer.expand(4.0));
-    let rect = |r: [f32; 4]| Rect::from_min_size(pos2(o.x + r[0] * scale, o.y + r[1] * scale), vec2(r[2] * scale, r[3] * scale));
-    let font = |s: f32| FontId::proportional(s * scale.min(1.25));
+    let at = |x: f32, y: f32| pos2(o.x + x * scale, o.y + y * scale);
+    let rect = |r: [f32; 4]| Rect::from_min_size(at(r[0], r[1]), vec2(r[2] * scale, r[3] * scale));
     let mut out = PictureOutput::default();
 
-    // Body: the LCD housing on top, the keypad, and the stick wing, drawn as one shape.
-    let _ = body;
-    let shell = if pal.dark { Color32::from_rgb(0x16, 0x1D, 0x26) } else { Color32::from_rgb(0xE2, 0xE8, 0xEF) };
-    let at = |x: f32, y: f32| pos2(o.x + x * scale, o.y + y * scale);
-    // The LCD housing widens towards the keypad, like the real one.
-    painter.add(egui::Shape::convex_polygon(
-        vec![at(152.0, 24.0), at(436.0, 24.0), at(446.0, 160.0), at(112.0, 160.0)], shell, Stroke::NONE));
-    painter.rect_filled(rect([152.0, 0.0, 284.0, 56.0]), 24.0 * scale, shell);
-    let keypad = [0.0, 150.0, 470.0, 248.0];
-    let wing = [204.0, 268.0, 430.0, 184.0];
-    painter.rect_filled(rect(keypad), 26.0 * scale, shell);
-    painter.rect_filled(rect(wing), 26.0 * scale, shell);
-    // Round the inside corners where the parts meet.
-    let bg = pal.bg();
-    let fillet = |p: Pos2, dx: f32, dy: f32| {
-        let r = 18.0 * scale;
-        let q = p + vec2(dx * r, dy * r);
-        painter.rect_filled(Rect::from_two_pos(p, q), 0.0, shell);
-        painter.circle_filled(q, r, bg);
-    };
-    fillet(at(keypad[0] + keypad[2], wing[1]), 1.0, -1.0);
-    fillet(at(wing[0], keypad[1] + keypad[3]), -1.0, 1.0);
-    // LCD: what the G13's screen shows, tinted by this bank's backlight colour.
-    let lcd = rect([168.0, 16.0, 240.0, 64.5]);
-    let bezel = lcd.expand(5.0 * scale);
-    painter.rect(bezel, 8.0 * scale, if pal.dark { Color32::from_rgb(0x0A, 0x0E, 0x13) } else { Color32::from_rgb(0x2A, 0x31, 0x3A) },
-                 Stroke::NONE, StrokeKind::Inside);
-    let tex = lcd_texture(ui.ctx(), &inp.profile.name, inp.bank, inp.profile.colors[inp.bank.min(2)]);
-    painter.image(tex.id(), lcd, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-    // Too small to read names on the keys: show just the key, names stay in tooltips.
-    // Names need some room; below this the key shows only its own name (tooltips still tell).
-    let show_names = scale >= 0.5;
-    let min_font = |s: f32, min: f32| FontId::proportional((s * scale.min(1.25)).max(min));
+    // The device itself.
+    let art = art_texture(ui.ctx(), pal);
+    painter.image(art.id(), Rect::from_min_size(o, vec2(ART_W, ART_H) * scale),
+                  Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
 
-    for (key, r, label) in layout() {
-        let kr = rect(r);
-        let resp = ui.interact(kr, ui.id().with(("g13key", key)), Sense::click())
+    // LCD: what the G13's screen shows, in this bank's backlight colour.
+    let lcd = rect(LCD_RECT).shrink(1.5 * scale);
+    let (tex, back) = lcd_texture(ui.ctx(), &inp.profile.name, inp.bank, inp.profile.colors[inp.bank.min(2)]);
+    painter.rect_filled(lcd, 2.0 * scale, back);
+    let img_h = lcd.width() * 43.0 / 160.0;
+    let img = Rect::from_center_size(lcd.center(), vec2(lcd.width(), img_h.min(lcd.height())));
+    painter.image(tex.id(), img, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+
+    let names = scale >= 0.45;
+    let interact = |r: Rect, key: G13Key, salt: &str, out: &mut PictureOutput| {
+        let resp = ui.interact(r, ui.id().with(("g13key", key, salt)), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         if resp.clicked() {
             out.clicked = Some(key);
@@ -131,185 +90,254 @@ pub fn picture(ui: &mut egui::Ui, inp: &PictureInput) -> PictureOutput {
         if resp.double_clicked() || resp.secondary_clicked() {
             out.double_clicked = Some(key);
         }
-        let pressed = inp.pressed.contains(&key);
-        let selected = Some(key) == inp.selected;
-        let is_live_bank = key.bank_index().is_some() && key.bank_index() == inp.live_bank;
-        let is_edit_bank = key.bank_index() == Some(inp.bank);
-        let mapping = inp.profile.mapping(inp.bank, key);
-        let mapped = mapping.is_some() || key.bank_index().is_some();
+        if let Some(m) = inp.profile.mapping(inp.bank, key) {
+            resp.clone().on_hover_text(format!("{} — {}", key.name(), m.display_name()));
+        }
+        resp
+    };
 
-        let (fill, stroke) = if pressed {
-            (pal.accent(), Stroke::new(1.0, pal.accent()))
-        } else if selected {
-            (pal.accent_bg(), Stroke::new(2.0, pal.accent()))
-        } else if is_edit_bank {
-            (pal.accent_bg(), Stroke::new(1.0, pal.border_strong()))
-        } else if resp.hovered() {
-            (pal.hover(), Stroke::new(1.0, pal.border_strong()))
-        } else {
-            (keycap(pal), Stroke::new(1.0, if mapped { pal.border_strong() } else { pal.border() }))
-        };
+    // G-keys and thumb buttons: their top faces, with the mapping written on them.
+    for (key, pts) in FACES {
+        let poly: Vec<Pos2> = pts.iter().map(|p| at(p.0, p.1)).collect();
+        let bb = Rect::from_points(&poly);
+        let resp = interact(bb.expand(4.0 * scale), *key, "face", &mut out);
+        let pressed = inp.pressed.contains(key);
+        let selected = inp.selected == Some(*key);
+        let mapping = inp.profile.mapping(inp.bank, *key);
+        let c = bb.center();
+        let grow = |f: f32| poly.iter().map(|p| c + (*p - c) * f).collect::<Vec<_>>();
         if selected && !pressed {
-            // A soft glow around the selected key.
-            for (i, a) in [(3.0, 50u8), (6.0, 26), (9.0, 12)] {
-                let c = pal.accent();
-                painter.rect(kr.expand(i * scale * 0.6), (7.0 + i) * scale, Color32::TRANSPARENT,
-                             Stroke::new(2.0 * scale, Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)), StrokeKind::Outside);
+            for (i, a) in [(1.10, 70u8), (1.16, 34), (1.22, 14)] {
+                let ac = pal.accent();
+                painter.add(egui::Shape::closed_line(grow(i), Stroke::new(2.0 * scale.max(0.6),
+                    Color32::from_rgba_unmultiplied(ac.r(), ac.g(), ac.b(), a))));
             }
         }
-        painter.rect(kr, 7.0 * scale, fill, stroke, StrokeKind::Inside);
-
-        // Mapped keys read in full text colour; unmapped keys are faint.
+        let fill = if pressed {
+            pal.accent()
+        } else if selected {
+            pal.accent_bg()
+        } else if resp.hovered() {
+            pal.hover()
+        } else {
+            Color32::TRANSPARENT
+        };
+        let stroke = if selected { Stroke::new(1.5, pal.accent()) } else { Stroke::NONE };
+        painter.add(egui::Shape::convex_polygon(poly.clone(), fill, stroke));
         let name_c = if pressed {
             Color32::WHITE
-        } else if selected || is_edit_bank {
+        } else if selected {
             pal.accent()
-        } else if mapped {
+        } else if mapping.is_some() {
             pal.text()
         } else {
             pal.faint()
         };
-        let big = r[2] >= 50.0 && r[3] >= 40.0;
-        if big {
-            match mapping {
-                Some(m) if show_names => {
-                    painter.text(kr.left_top() + vec2(6.0, 3.0) * scale, Align2::LEFT_TOP, label, min_font(10.0, 8.5),
-                                 if pressed { Color32::WHITE } else { pal.muted() });
-                    // The name, centred on up to two lines: use the largest size where it fits
-                    // without splitting a word, else the smallest size, shortened with "…".
-                    let name = m.display_name();
-                    let wrap_w = kr.width() - 8.0 * scale;
-                    let base = 12.0 * scale.min(1.25);
-                    let layout = |size: f32| {
-                        let mut job = egui::text::LayoutJob::simple(name.clone(), FontId::proportional(size), name_c, wrap_w);
-                        job.wrap.max_rows = 2;
-                        job.wrap.overflow_character = Some('…');
-                        job.halign = egui::Align::Center;
-                        ui.painter().layout_job(job)
-                    };
-                    let fits = |size: f32| {
-                        name.split_whitespace().all(|w| {
-                            ui.painter().layout_no_wrap(w.to_string(), FontId::proportional(size), name_c).size().x <= wrap_w
-                        })
-                    };
-                    let mut g = None;
-                    for f in [1.0, 0.92, 0.84, 0.76] {
-                        let size = base * f;
-                        if fits(size) {
-                            let gl = layout(size);
-                            if !gl.elided {
-                                g = Some(gl);
-                                break;
-                            }
-                        }
-                    }
-                    let g = g.unwrap_or_else(|| layout(base * 0.76));
-                    // Under the key's own name, centred in the space left.
-                    let room_top = kr.top() + 16.0 * scale;
-                    let top = (room_top + (kr.bottom() - room_top - g.size().y) / 2.0).max(room_top - 2.0 * scale);
-                    painter.galley(pos2(kr.center().x, top), g, name_c);
-                }
-                _ => {
-                    painter.text(kr.center(), Align2::CENTER_CENTER, label, font(12.5), name_c);
-                }
+        let tag_c = if pressed { Color32::WHITE } else { pal.muted() };
+        let inner = bb.shrink(3.0 * scale);
+        let thumb = matches!(key, ThumbLeft | ThumbDown);
+        match mapping {
+            _ if thumb => {}
+            Some(m) if names => {
+                let tag = ui.painter().layout_no_wrap(short(*key).to_string(), FontId::proportional((8.5 * scale).max(7.0)), tag_c);
+                let tag_h = tag.size().y;
+                painter.galley(inner.left_top(), tag, tag_c);
+                let area = Rect::from_min_max(pos2(inner.left(), inner.top() + tag_h - 1.0), inner.max);
+                fit_text(ui, &painter, &m.display_name(), area, (13.5 * scale).max(8.0), name_c);
             }
-        } else if r[2] == TAG_W && r[3] == TAG_H {
-            // Stick and thumb boxes: what it's for on the left, its mapping filling the rest.
-            let tag_c = if pressed { Color32::WHITE } else { pal.muted() };
-            let mut x = kr.left() + 7.0 * scale;
-            if key.is_stick_direction() {
-                let c = pos2(x + 4.0 * scale, kr.center().y);
-                let s = 4.0 * scale;
-                let pts = match key {
-                    StickUp => [c + vec2(0.0, -s), c + vec2(-s, s * 0.7), c + vec2(s, s * 0.7)],
-                    StickDown => [c + vec2(0.0, s), c + vec2(-s, -s * 0.7), c + vec2(s, -s * 0.7)],
-                    StickLeft => [c + vec2(-s, 0.0), c + vec2(s * 0.7, -s), c + vec2(s * 0.7, s)],
-                    _ => [c + vec2(s, 0.0), c + vec2(-s * 0.7, -s), c + vec2(-s * 0.7, s)],
-                };
-                painter.add(egui::Shape::convex_polygon(pts.to_vec(), tag_c, Stroke::NONE));
-                x += 14.0 * scale;
+            _ => {
+                painter.text(c, Align2::CENTER_CENTER, short(*key), FontId::proportional((11.0 * scale).max(7.5)), name_c);
             }
-            match mapping {
-                Some(m) if show_names => {
-                    if !key.is_stick_direction() {
-                        let g = ui.painter().layout_no_wrap(label.to_string(), min_font(9.5, 8.0), tag_c);
-                        let w = g.size().x;
-                        painter.galley(pos2(x, kr.center().y - g.size().y / 2.0), g, tag_c);
-                        x += w + 5.0 * scale;
-                    }
-                    let avail = kr.right() - 5.0 * scale - x;
-                    let mut job = egui::text::LayoutJob::simple_singleline(m.display_name(), min_font(11.5, 9.5), name_c);
-                    job.wrap.max_width = avail.max(8.0);
-                    job.wrap.max_rows = 1;
-                    job.wrap.break_anywhere = true;
-                    job.wrap.overflow_character = Some('…');
-                    let g = ui.painter().layout_job(job);
-                    let cx = x + avail / 2.0;
-                    painter.galley(pos2(cx - g.size().x / 2.0, kr.center().y - g.size().y / 2.0), g, name_c);
-                }
-                _ => {
-                    let cx = (x + kr.right() - 5.0 * scale) / 2.0;
-                    painter.text(pos2(cx, kr.center().y), Align2::CENTER_CENTER, label, min_font(11.0, 9.0), name_c);
-                }
-            }
-        } else {
-            painter.text(kr.center(), Align2::CENTER_CENTER, label, font(11.5), name_c);
-        }
-        if is_live_bank && !pressed {
-            // A short bar under the bank key that's in use on the G13.
-            let bar = Rect::from_min_size(kr.left_bottom() + vec2(kr.width() * 0.3, -4.0 * scale),
-                                          vec2(kr.width() * 0.4, 2.0 * scale));
-            painter.rect_filled(bar, 1.0, pal.accent());
-        }
-        if let Some(m) = mapping {
-            resp.on_hover_text(format!("{} — {}", key.name(), m.display_name()));
         }
     }
 
-    // Stick.
-    let c = pos2(o.x + STICK.0 * scale, o.y + STICK.1 * scale);
-    let r = STICK_R * scale;
-    let sresp = ui.interact(Rect::from_center_size(c, vec2(r * 2.0, r * 2.0)), ui.id().with("g13stick"), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    if sresp.clicked() {
-        out.clicked = Some(StickPress);
+    // Small buttons above the keys.
+    let small = [(BD, BD_RECT), (L1, L1_RECT), (L2, L2_RECT), (L3, L3_RECT), (L4, L4_RECT),
+                 (M1, M1_RECT), (M2, M2_RECT), (M3, M3_RECT), (MR, MR_RECT)];
+    for (key, r) in small {
+        let kr = rect(r);
+        let resp = interact(kr.expand(3.0 * scale), key, "button", &mut out);
+        let pressed = inp.pressed.contains(&key);
+        let selected = inp.selected == Some(key);
+        let is_edit_bank = key.bank_index() == Some(inp.bank);
+        let is_live_bank = key.bank_index().is_some() && key.bank_index() == inp.live_bank;
+        let mapped = inp.profile.mapping(inp.bank, key).is_some() || key.bank_index().is_some();
+        let round = key == BD;
+        let rad = if round { kr.width() / 2.0 } else { 3.0 * scale };
+        let (fill, stroke) = if pressed {
+            (pal.accent(), Stroke::NONE)
+        } else if selected {
+            (pal.accent_bg(), Stroke::new(1.5, pal.accent()))
+        } else if is_edit_bank {
+            (pal.accent_bg(), Stroke::new(1.0, pal.accent()))
+        } else if resp.hovered() {
+            (pal.hover(), Stroke::NONE)
+        } else {
+            (Color32::TRANSPARENT, Stroke::NONE)
+        };
+        painter.rect(kr, rad, fill, stroke, StrokeKind::Inside);
+        let c = if pressed { Color32::WHITE } else if selected || is_edit_bank { pal.accent() } else if mapped { pal.text() } else { pal.faint() };
+        if !round {
+            painter.text(kr.center(), Align2::CENTER_CENTER, key.name(), FontId::proportional((kr.height() * 0.72).max(7.0)), c);
+        }
+        if is_live_bank && !pressed {
+            let bar = Rect::from_min_size(pos2(kr.left() + kr.width() * 0.3, kr.bottom() + 2.0 * scale), vec2(kr.width() * 0.4, 2.0 * scale));
+            painter.rect_filled(bar, 1.0, pal.accent());
+        }
     }
-    if sresp.double_clicked() || sresp.secondary_clicked() {
-        out.double_clicked = Some(StickPress);
-    }
+
+    // Stick: live position and the deadzone.
+    let ring = rect(STICK_RING_RECT);
+    let sc = rect(STICK_RECT).center();
+    let sr = ring.width().min(ring.height()) / 2.0;
+    let sresp = interact(Rect::from_center_size(sc, vec2(sr * 2.0, sr * 2.0)), StickPress, "stick", &mut out);
     let pressed = inp.pressed.contains(&StickPress);
-    let selected = inp.selected == Some(StickPress);
-    let ring = if selected { Stroke::new(2.0, pal.accent()) } else { Stroke::new(1.0, pal.border_strong()) };
-    painter.circle(c, r, if selected { pal.accent_bg() } else { keycap(pal) }, ring);
-    // The deadzone: the stick must leave this circle before a direction counts.
-    let dz = inp.profile.stick_deadzone as f32 / 128.0 * r;
+    if inp.selected == Some(StickPress) || sresp.hovered() {
+        painter.circle_stroke(sc, sr * 0.95, Stroke::new(1.5, if inp.selected == Some(StickPress) { pal.accent() } else { pal.border_strong() }));
+    }
+    let dz = inp.profile.stick_deadzone as f32 / 128.0 * sr;
     let (cx, cy) = inp.stick_center.unwrap_or((128, 128));
-    let center_off = vec2((cx as f32 - 128.0) / 128.0, (cy as f32 - 128.0) / 128.0) * r;
-    painter.circle_stroke(c + center_off, dz, Stroke::new(1.0, pal.border()));
-    let pos = vec2((inp.stick.0 as f32 - 128.0) / 128.0, (inp.stick.1 as f32 - 128.0) / 128.0) * (r - 13.0 * scale);
-    let knob = if pal.dark { Color32::from_rgb(0x3A, 0x45, 0x53) } else { Color32::from_rgb(0x9A, 0xA6, 0xB3) };
-    painter.circle(c + pos, 12.0 * scale, if pressed { pal.accent() } else { knob },
-                   Stroke::new(1.0, if pressed { pal.accent() } else { pal.border_strong() }));
-    painter.circle_stroke(c + pos, 7.0 * scale, Stroke::new(1.0, if pressed { Color32::WHITE } else { pal.border_strong() }));
-    if let Some(m) = inp.profile.mapping(inp.bank, StickPress) {
-        sresp.on_hover_text(format!("Stick press — {}", m.display_name()));
+    let off = vec2((cx as f32 - 128.0) / 128.0, (cy as f32 - 128.0) / 128.0) * sr;
+    painter.circle_stroke(sc + off, dz, Stroke::new(1.0, pal.border_strong()));
+    let pos = vec2((inp.stick.0 as f32 - 128.0) / 128.0, (inp.stick.1 as f32 - 128.0) / 128.0) * sr * 0.7;
+    let moved = pos.length() > 1.5 * scale;
+    if pressed || moved {
+        painter.circle(sc + pos, 9.0 * scale, if pressed { pal.accent() } else { pal.accent_bg() }, Stroke::new(1.5, pal.accent()));
+    }
+
+    // Callouts for the stick directions and thumb buttons, like Logitech's software.
+    let list = callouts();
+    let total = list.len() as f32 * (CALLOUT_H + 10.0) - 10.0;
+    let top = (sc.y - o.y) / scale - total / 2.0;
+    for (i, (key, tag, target)) in list.into_iter().enumerate() {
+        let r = [CALLOUT_X, top + i as f32 * (CALLOUT_H + 10.0), CALLOUT_W, CALLOUT_H];
+        let kr = rect(r);
+        let resp = interact(kr, key, "callout", &mut out);
+        let pressed = inp.pressed.contains(&key);
+        let selected = inp.selected == Some(key);
+        let mapping = inp.profile.mapping(inp.bank, key);
+        let line_c = if selected || pressed { pal.accent() } else { pal.border_strong() };
+        let from = pos2(kr.left(), kr.center().y);
+        let elbow = pos2(at(ART_W + 6.0, 0.0).x, from.y);
+        painter.line_segment([from, elbow], Stroke::new(1.0, line_c));
+        painter.line_segment([elbow, at(target.0, target.1)], Stroke::new(1.0, line_c));
+        let (fill, stroke) = if pressed {
+            (pal.accent(), Stroke::new(1.0, pal.accent()))
+        } else if selected {
+            (pal.accent_bg(), Stroke::new(1.5, pal.accent()))
+        } else if resp.hovered() {
+            (pal.hover(), Stroke::new(1.0, pal.border_strong()))
+        } else {
+            (pal.card(), Stroke::new(1.0, if mapping.is_some() { pal.border_strong() } else { pal.border() }))
+        };
+        painter.rect(kr, 6.0 * scale, fill, stroke, StrokeKind::Inside);
+        let tag_c = if pressed { Color32::WHITE } else { pal.muted() };
+        let name_c = if pressed { Color32::WHITE } else if selected { pal.accent() } else if mapping.is_some() { pal.text() } else { pal.faint() };
+        let mut x = kr.left() + 9.0 * scale;
+        if key.is_stick_direction() {
+            let c = pos2(x + 4.0 * scale, kr.center().y);
+            let s = 4.5 * scale;
+            let pts = match key {
+                StickUp => [c + vec2(0.0, -s), c + vec2(-s, s * 0.7), c + vec2(s, s * 0.7)],
+                StickDown => [c + vec2(0.0, s), c + vec2(-s, -s * 0.7), c + vec2(s, -s * 0.7)],
+                StickLeft => [c + vec2(-s, 0.0), c + vec2(s * 0.7, -s), c + vec2(s * 0.7, s)],
+                _ => [c + vec2(s, 0.0), c + vec2(-s * 0.7, -s), c + vec2(-s * 0.7, s)],
+            };
+            painter.add(egui::Shape::convex_polygon(pts.to_vec(), tag_c, Stroke::NONE));
+            x += 16.0 * scale;
+        } else {
+            let g = ui.painter().layout_no_wrap(tag.to_string(), FontId::proportional((10.5 * scale).max(8.0)), tag_c);
+            let w = g.size().x;
+            painter.galley(pos2(x, kr.center().y - g.size().y / 2.0), g, tag_c);
+            x += w + 8.0 * scale;
+        }
+        let text = mapping.map(|m| m.display_name()).unwrap_or_else(|| if key.is_stick_direction() { tag.to_string() } else { String::new() });
+        let mut job = egui::text::LayoutJob::simple_singleline(text, FontId::proportional((13.0 * scale).max(8.5)), name_c);
+        job.wrap.max_width = (kr.right() - 8.0 * scale - x).max(8.0);
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        job.wrap.overflow_character = Some('…');
+        let g = ui.painter().layout_job(job);
+        painter.galley(pos2(x, kr.center().y - g.size().y / 2.0), g, name_c);
     }
     out
 }
 
-/// Key cap fill.
-fn keycap(pal: Pal) -> Color32 {
-    if pal.dark { Color32::from_rgb(0x1C, 0x23, 0x2D) } else { Color32::WHITE }
+fn short(k: G13Key) -> &'static str {
+    match k {
+        ThumbLeft | ThumbDown => "",
+        k => k.name(),
+    }
+}
+
+/// Write `text` centred in `area` on up to two lines, as large as fits without
+/// splitting a word (down to 70 %), shortened with "…" if it still doesn't fit.
+fn fit_text(ui: &egui::Ui, painter: &egui::Painter, text: &str, area: Rect, base: f32, color: Color32) {
+    let wrap_w = area.width();
+    let layout = |size: f32| {
+        let mut job = egui::text::LayoutJob::simple(text.to_string(), FontId::proportional(size), color, wrap_w);
+        job.wrap.max_rows = 2;
+        job.wrap.overflow_character = Some('…');
+        job.halign = egui::Align::Center;
+        ui.painter().layout_job(job)
+    };
+    let fits_words = |size: f32| text.split_whitespace()
+        .all(|w| ui.painter().layout_no_wrap(w.to_string(), FontId::proportional(size), color).size().x <= wrap_w);
+    let mut g = None;
+    for f in [1.0, 0.9, 0.8, 0.7] {
+        let s = base * f;
+        if fits_words(s) {
+            let gl = layout(s);
+            if !gl.elided && gl.size().y <= area.height() + 2.0 {
+                g = Some(gl);
+                break;
+            }
+        }
+    }
+    let g = g.unwrap_or_else(|| layout(base * 0.7));
+    let top = area.center().y - g.size().y / 2.0;
+    painter.galley(pos2(area.center().x, top), g, color);
+}
+
+/// The traced drawing (R: body, G: lines, B: palm rest) in this theme's colours.
+fn art_texture(ctx: &egui::Context, pal: Pal) -> egui::TextureHandle {
+    let id = egui::Id::new(("g13-art", pal.dark));
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return t;
+    }
+    static ART: OnceLock<image::RgbaImage> = OnceLock::new();
+    let art = ART.get_or_init(|| {
+        image::load_from_memory(include_bytes!("../assets/g13.png")).expect("bundled picture").to_rgba8()
+    });
+    let (shell, palm, line) = if pal.dark {
+        ([0x18, 0x1F, 0x29], [0x13, 0x19, 0x21], [0x4A, 0x58, 0x69])
+    } else {
+        ([0xE6, 0xEB, 0xF1], [0xDC, 0xE2, 0xE9], [0x8E, 0x9A, 0xA8])
+    };
+    let mix = |a: [u8; 3], b: [u8; 3], t: f32| -> [f32; 3] {
+        [0, 1, 2].map(|i| a[i] as f32 + (b[i] as f32 - a[i] as f32) * t)
+    };
+    let pixels = art.pixels().map(|p| {
+        let [body, ln, pm, _] = p.0;
+        let fill = mix(shell, palm, pm as f32 / 255.0);
+        let fill = [fill[0] as u8, fill[1] as u8, fill[2] as u8];
+        let c = mix(fill, line, ln as f32 / 255.0);
+        Color32::from_rgba_unmultiplied(c[0] as u8, c[1] as u8, c[2] as u8, body)
+    }).collect();
+    let img = egui::ColorImage::new([art.width() as usize, art.height() as usize], pixels);
+    let tex = ctx.load_texture("g13-art", img, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+    tex
 }
 
 /// The LCD as the G13 shows it, as a texture: dark pixels on the backlight colour.
-/// Cached until the name, bank or colour changes.
-fn lcd_texture(ctx: &egui::Context, name: &str, bank: usize, color: [u8; 3]) -> egui::TextureHandle {
-    type Cached = (String, usize, [u8; 3], egui::TextureHandle);
+/// Also returns the backlight colour. Cached until the name, bank or colour changes.
+fn lcd_texture(ctx: &egui::Context, name: &str, bank: usize, color: [u8; 3]) -> (egui::TextureHandle, Color32) {
+    type Cached = (String, usize, [u8; 3], egui::TextureHandle, Color32);
     let id = egui::Id::new("lcd-preview");
-    if let Some((n, b, c, t)) = ctx.data(|d| d.get_temp::<Cached>(id)) {
+    if let Some((n, b, c, t, bg)) = ctx.data(|d| d.get_temp::<Cached>(id)) {
         if n == name && b == bank && c == color {
-            return t;
+            return (t, bg);
         }
     }
     let canvas = g13_platform::lcd::profile_screen(name, bank);
@@ -328,6 +356,6 @@ fn lcd_texture(ctx: &egui::Context, name: &str, bank: usize, color: [u8; 3]) -> 
         }
     }
     let tex = ctx.load_texture("lcd-preview", img, egui::TextureOptions::NEAREST);
-    ctx.data_mut(|d| d.insert_temp::<Cached>(id, (name.to_string(), bank, color, tex.clone())));
-    tex
+    ctx.data_mut(|d| d.insert_temp::<Cached>(id, (name.to_string(), bank, color, tex.clone(), bg)));
+    (tex, bg)
 }

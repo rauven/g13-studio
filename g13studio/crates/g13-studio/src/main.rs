@@ -3,6 +3,7 @@
 //! Logitech G13.
 
 mod app;
+mod g13_art;
 mod hub;
 mod theme;
 mod ui_mapping;
