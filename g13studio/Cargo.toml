@@ -1,0 +1,17 @@
+[workspace]
+resolver = "3"
+members = ["crates/g13-core", "crates/g13-platform", "crates/g13-studio"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+
+[workspace.dependencies]
+g13-core = { path = "crates/g13-core" }
+g13-platform = { path = "crates/g13-platform" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"

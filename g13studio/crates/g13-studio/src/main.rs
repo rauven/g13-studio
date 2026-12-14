@@ -1,0 +1,39 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+//! G13 Studio — remapping, macros, scripts and per-app profiles for the
+//! Logitech G13.
+
+mod app;
+mod hub;
+mod theme;
+mod ui_mapping;
+mod ui_picture;
+
+use eframe::egui;
+use std::path::PathBuf;
+
+/// Profiles live in Documents\G13 Studio (override with G13_STUDIO_DATA).
+fn data_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("G13_STUDIO_DATA") {
+        return PathBuf::from(d);
+    }
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    home.join("Documents").join("G13 Studio")
+}
+
+fn main() -> eframe::Result<()> {
+    let store = g13_core::store::Store::new(data_dir()).expect("create profiles folder");
+    // Show punctuation keys as the keyboard layout prints them.
+    g13_core::keycodes::set_layout_labels(g13_platform::layout_label);
+    // Developer aid: G13_STUDIO_SIZE=1000x680 opens the window at that size.
+    let size = std::env::var("G13_STUDIO_SIZE").ok()
+        .and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?])))
+        .unwrap_or([1280.0, 860.0]);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("G13 Studio")
+            .with_inner_size(size)
+            .with_min_inner_size([1000.0, 680.0]),
+        ..Default::default()
+    };
+    eframe::run_native("G13 Studio", options, Box::new(|cc| Ok(Box::new(app::StudioApp::new(cc, store)))))
+}

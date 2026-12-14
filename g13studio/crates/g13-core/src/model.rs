@@ -1,0 +1,466 @@
+﻿//! Profiles, mappings, actions and triggers (the saved data model).
+
+use crate::keys::G13Key;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use uuid::Uuid;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Profile {
+    pub id: Uuid,
+    pub name: String,
+    /// Backlight colour per bank (M1, M2, M3).
+    pub colors: [[u8; 3]; 3],
+    pub apps: Vec<AppRule>,
+    /// Mappings per bank (M1, M2, M3).
+    pub banks: [Bank; 3],
+    /// Rhai script for this profile (may be empty).
+    pub script: String,
+    /// Stick deflection (0–127) before a direction counts as pressed.
+    pub stick_deadzone: u8,
+}
+
+impl Default for Profile {
+    fn default() -> Self {
+        Profile {
+            id: Uuid::new_v4(),
+            name: "New profile".into(),
+            colors: [[255, 255, 255]; 3],
+            apps: Vec::new(),
+            banks: Default::default(),
+            script: String::new(),
+            stick_deadzone: 50,
+        }
+    }
+}
+
+impl Profile {
+    pub fn new(name: &str) -> Self {
+        Profile { name: name.into(), ..Default::default() }
+    }
+
+    /// A copy with a fresh id and "(copy)" appended to the name.
+    pub fn duplicate(&self) -> Self {
+        Profile { id: Uuid::new_v4(), name: format!("{} (copy)", self.name), ..self.clone() }
+    }
+
+    pub fn mapping(&self, bank: usize, key: G13Key) -> Option<&Mapping> {
+        self.banks.get(bank).and_then(|b| b.map.get(&key))
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Bank {
+    pub map: BTreeMap<G13Key, Mapping>,
+}
+
+/// Associates a profile with a program.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppRule {
+    /// Full path to the executable, or just its file name (matches anywhere).
+    pub exe: String,
+    pub when: AppWhen,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AppWhen {
+    /// While the program's window is in the foreground.
+    Focused,
+    /// While the program is running at all.
+    Running,
+}
+
+impl AppRule {
+    /// Whether this rule matches an executable path (case-insensitive; a rule
+    /// that is just a file name matches that file in any folder).
+    pub fn matches(&self, exe_path: &str) -> bool {
+        let rule = self.exe.replace('/', "\\").to_lowercase();
+        let path = exe_path.replace('/', "\\").to_lowercase();
+        if rule.contains('\\') {
+            rule == path
+        } else {
+            path.rsplit('\\').next() == Some(rule.as_str())
+        }
+    }
+
+    pub fn file_name(&self) -> &str {
+        self.exe.rsplit(['\\', '/']).next().unwrap_or(&self.exe)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mapping {
+    /// Optional name shown on the key, e.g. "Follow target".
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    pub action: Action,
+    pub trigger: Trigger,
+    pub jitter: Jitter,
+}
+
+impl Default for Mapping {
+    fn default() -> Self {
+        Mapping { label: String::new(), action: Action::Keys { keys: Vec::new() }, trigger: Trigger::default(), jitter: Jitter::default() }
+    }
+}
+
+impl Mapping {
+    /// What to show on the key: the label if set, else a summary of the action.
+    pub fn display_name(&self) -> String {
+        if self.label.trim().is_empty() { self.action.summary() } else { self.label.clone() }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum Action {
+    /// One key or a combination, e.g. ["Ctrl", "Shift", "S"].
+    Keys { keys: Vec<String> },
+    /// Types literal text, character by character.
+    Text { text: String, press_ms: u32, gap_ms: u32 },
+    Mouse(MouseAction),
+    Media { command: MediaCommand },
+    Launch { path: String, args: String },
+    Macro { steps: Vec<MacroStep> },
+    /// Calls a function defined in the profile script.
+    Script { function: String },
+}
+
+impl Action {
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            Action::Keys { .. } => "Key / combination",
+            Action::Text { .. } => "Type text",
+            Action::Mouse(_) => "Mouse",
+            Action::Media { .. } => "Media",
+            Action::Launch { .. } => "Launch program",
+            Action::Macro { .. } => "Macro",
+            Action::Script { .. } => "Script function",
+        }
+    }
+
+    /// Short human summary shown on the key picture.
+    pub fn summary(&self) -> String {
+        match self {
+            Action::Keys { keys } if keys.is_empty() => "—".into(),
+            Action::Keys { keys } => keys.iter().map(|k| crate::keycodes::display_key(k)).collect::<Vec<_>>().join("+"),
+            Action::Text { text, .. } => {
+                let t: String = text.chars().take(14).collect();
+                format!("\u{201c}{}{}\u{201d}", t.replace('\n', " "), if text.chars().count() > 14 { "…" } else { "" })
+            }
+            Action::Mouse(m) => m.summary(),
+            Action::Media { command } => command.label().into(),
+            Action::Launch { path, .. } => {
+                format!("Run {}", path.rsplit(['\\', '/']).next().unwrap_or(path))
+            }
+            Action::Macro { steps } => format!("Macro ({} steps)", steps.len()),
+            Action::Script { function } => format!("{function}()"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MouseAction {
+    pub move_to: Option<MousePos>,
+    pub button: Option<MouseButton>,
+    pub op: ButtonOp,
+    /// How long a click holds the button down.
+    pub press_ms: u32,
+}
+
+impl Default for MouseAction {
+    fn default() -> Self {
+        MouseAction { move_to: None, button: Some(MouseButton::Left), op: ButtonOp::Click, press_ms: 30 }
+    }
+}
+
+impl MouseAction {
+    pub fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(p) = &self.move_to {
+            parts.push(format!("Move {}", p.label()));
+        }
+        if let Some(b) = self.button {
+            parts.push(format!("{} {}", b.label(), self.op.label().to_lowercase()));
+        }
+        if parts.is_empty() { "Mouse (nothing)".into() } else { parts.join(", ") }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MousePos {
+    pub x: f32,
+    pub y: f32,
+    pub unit: PosUnit,
+}
+
+impl MousePos {
+    pub fn label(&self) -> String {
+        match self.unit {
+            PosUnit::Pixels => format!("{}, {} px", self.x as i32, self.y as i32),
+            PosUnit::Percent => format!("{}%, {}%", self.x, self.y),
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PosUnit {
+    /// Screen pixels; (0, 0) is the top-left of the main display.
+    Pixels,
+    /// Percent of the main display's width and height.
+    Percent,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MouseButton { Left, Right, Middle, Back, Forward }
+
+impl MouseButton {
+    pub const ALL: [MouseButton; 5] =
+        [MouseButton::Left, MouseButton::Right, MouseButton::Middle, MouseButton::Back, MouseButton::Forward];
+    pub fn label(self) -> &'static str {
+        match self {
+            MouseButton::Left => "Left",
+            MouseButton::Right => "Right",
+            MouseButton::Middle => "Middle",
+            MouseButton::Back => "Back",
+            MouseButton::Forward => "Forward",
+        }
+    }
+    pub fn from_name(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|b| b.label().eq_ignore_ascii_case(s.trim()))
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ButtonOp { Click, Down, Up }
+
+impl ButtonOp {
+    pub const ALL: [ButtonOp; 3] = [ButtonOp::Click, ButtonOp::Down, ButtonOp::Up];
+    pub fn label(self) -> &'static str {
+        match self {
+            ButtonOp::Click => "Click",
+            ButtonOp::Down => "Press down",
+            ButtonOp::Up => "Release",
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MediaCommand { PlayPause, Next, Previous, Stop, VolumeUp, VolumeDown, Mute }
+
+impl MediaCommand {
+    pub const ALL: [MediaCommand; 7] = [
+        MediaCommand::PlayPause, MediaCommand::Next, MediaCommand::Previous, MediaCommand::Stop,
+        MediaCommand::VolumeUp, MediaCommand::VolumeDown, MediaCommand::Mute,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            MediaCommand::PlayPause => "Play / pause",
+            MediaCommand::Next => "Next track",
+            MediaCommand::Previous => "Previous track",
+            MediaCommand::Stop => "Stop",
+            MediaCommand::VolumeUp => "Volume up",
+            MediaCommand::VolumeDown => "Volume down",
+            MediaCommand::Mute => "Mute",
+        }
+    }
+    /// Virtual-key code of the media key.
+    pub fn vk(self) -> u16 {
+        match self {
+            MediaCommand::PlayPause => 0xB3,
+            MediaCommand::Next => 0xB0,
+            MediaCommand::Previous => 0xB1,
+            MediaCommand::Stop => 0xB2,
+            MediaCommand::VolumeUp => 0xAF,
+            MediaCommand::VolumeDown => 0xAE,
+            MediaCommand::Mute => 0xAD,
+        }
+    }
+    pub fn from_name(s: &str) -> Option<Self> {
+        let n: String = s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+        Some(match n.as_str() {
+            "play" | "pause" | "playpause" => MediaCommand::PlayPause,
+            "next" | "nexttrack" => MediaCommand::Next,
+            "prev" | "previous" | "previoustrack" => MediaCommand::Previous,
+            "stop" => MediaCommand::Stop,
+            "volup" | "volumeup" => MediaCommand::VolumeUp,
+            "voldown" | "volumedown" => MediaCommand::VolumeDown,
+            "mute" => MediaCommand::Mute,
+            _ => return None,
+        })
+    }
+}
+
+/// One step of a macro; `delay_ms` is the wait after the step.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MacroStep {
+    pub op: StepOp,
+    pub delay_ms: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op")]
+pub enum StepOp {
+    KeyDown { key: String },
+    KeyUp { key: String },
+    KeyTap { key: String },
+    Text { text: String },
+    MouseMove { pos: MousePos },
+    MouseDown { button: MouseButton },
+    MouseUp { button: MouseButton },
+    MouseClick { button: MouseButton },
+    Wheel { clicks: i32 },
+    Media { command: MediaCommand },
+    Launch { path: String, args: String },
+    /// Just waits `delay_ms`.
+    Wait,
+}
+
+impl StepOp {
+    pub const KINDS: [&'static str; 12] = [
+        "Key tap", "Key down", "Key up", "Type text", "Mouse move", "Mouse click",
+        "Mouse down", "Mouse up", "Scroll wheel", "Media", "Launch program", "Wait",
+    ];
+    pub fn kind(&self) -> &'static str {
+        match self {
+            StepOp::KeyTap { .. } => "Key tap",
+            StepOp::KeyDown { .. } => "Key down",
+            StepOp::KeyUp { .. } => "Key up",
+            StepOp::Text { .. } => "Type text",
+            StepOp::MouseMove { .. } => "Mouse move",
+            StepOp::MouseClick { .. } => "Mouse click",
+            StepOp::MouseDown { .. } => "Mouse down",
+            StepOp::MouseUp { .. } => "Mouse up",
+            StepOp::Wheel { .. } => "Scroll wheel",
+            StepOp::Media { .. } => "Media",
+            StepOp::Launch { .. } => "Launch program",
+            StepOp::Wait => "Wait",
+        }
+    }
+    pub fn default_for(kind: &str) -> StepOp {
+        let key = || "A".to_string();
+        match kind {
+            "Key down" => StepOp::KeyDown { key: key() },
+            "Key up" => StepOp::KeyUp { key: key() },
+            "Type text" => StepOp::Text { text: String::new() },
+            "Mouse move" => StepOp::MouseMove { pos: MousePos { x: 50.0, y: 50.0, unit: PosUnit::Percent } },
+            "Mouse click" => StepOp::MouseClick { button: MouseButton::Left },
+            "Mouse down" => StepOp::MouseDown { button: MouseButton::Left },
+            "Mouse up" => StepOp::MouseUp { button: MouseButton::Left },
+            "Scroll wheel" => StepOp::Wheel { clicks: 1 },
+            "Media" => StepOp::Media { command: MediaCommand::PlayPause },
+            "Launch program" => StepOp::Launch { path: String::new(), args: String::new() },
+            "Wait" => StepOp::Wait,
+            _ => StepOp::KeyTap { key: key() },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "mode")]
+pub enum Trigger {
+    /// Runs once per press. Keys and mouse buttons are held for as long as the
+    /// G13 key is held. With `stop_on_release`, longer actions (text, macros)
+    /// stop as soon as the key is released.
+    Once { stop_on_release: bool },
+    /// Runs the action `count` times, holding each for `press_ms` with
+    /// `gap_ms` between, however briefly the key was pressed.
+    Repeat { count: u32, press_ms: u32, gap_ms: u32, stop_on_release: bool },
+    /// Repeats for as long as the key is held.
+    WhileHeld { press_ms: u32, gap_ms: u32 },
+}
+
+impl Default for Trigger {
+    fn default() -> Self {
+        Trigger::Once { stop_on_release: false }
+    }
+}
+
+impl Trigger {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Trigger::Once { .. } => "Once",
+            Trigger::Repeat { .. } => "Repeat N times",
+            Trigger::WhileHeld { .. } => "Repeat while held",
+        }
+    }
+}
+
+/// Random variation added to every delay, in milliseconds (may be negative;
+/// the resulting delay never goes below zero).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Jitter {
+    pub enabled: bool,
+    pub min_ms: i32,
+    pub max_ms: i32,
+}
+
+impl Default for Jitter {
+    fn default() -> Self {
+        Jitter { enabled: false, min_ms: -20, max_ms: 20 }
+    }
+}
+
+/// App-wide settings.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Profile used when no app rule matches.
+    pub default_profile: Option<Uuid>,
+    /// Switch profiles automatically from app rules.
+    pub auto_switch: bool,
+    /// Master switch for sending mapped output.
+    pub output_enabled: bool,
+    /// Light, dark, or follow the system.
+    pub theme: ThemeMode,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { default_profile: None, auto_switch: true, output_enabled: true, theme: ThemeMode::System }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ThemeMode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_rule_matching() {
+        let full = AppRule { exe: r"B:\Games\WoW\Wow.exe".into(), when: AppWhen::Focused };
+        assert!(full.matches(r"b:\games\wow\WOW.EXE"));
+        assert!(!full.matches(r"C:\Other\Wow.exe"));
+        let name = AppRule { exe: "wow.exe".into(), when: AppWhen::Running };
+        assert!(name.matches(r"C:\Other\Wow.exe"));
+        assert!(!name.matches(r"C:\Other\NotWow.exe"));
+    }
+
+    #[test]
+    fn profile_json_round_trip() {
+        let mut p = Profile::new("Test");
+        p.banks[0].map.insert(G13Key::G5, Mapping {
+            label: "Greeting".into(),
+            action: Action::Text { text: "hi/ñ".into(), press_ms: 10, gap_ms: 20 },
+            trigger: Trigger::Repeat { count: 3, press_ms: 100, gap_ms: 200, stop_on_release: true },
+            jitter: Jitter { enabled: true, min_ms: -50, max_ms: 50 },
+        });
+        p.apps.push(AppRule { exe: "game.exe".into(), when: AppWhen::Focused });
+        let json = serde_json::to_string(&p).unwrap();
+        let back: Profile = serde_json::from_str(&json).unwrap();
+        assert_eq!(p, back);
+        let d = p.duplicate();
+        assert_ne!(d.id, p.id);
+        assert_eq!(d.banks, p.banks);
+    }
+}
