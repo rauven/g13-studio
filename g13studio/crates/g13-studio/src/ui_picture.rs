@@ -26,12 +26,15 @@ pub struct PictureInput<'a> {
     pub stick: (u8, u8),
     pub stick_center: Option<(u8, u8)>,
     pub selected: Option<G13Key>,
+    /// A key hovered elsewhere (the key list), drawn as if hovered here.
+    pub highlight: Option<G13Key>,
 }
 
 #[derive(Default)]
 pub struct PictureOutput {
     pub clicked: Option<G13Key>,
     pub double_clicked: Option<G13Key>,
+    pub hovered: Option<G13Key>,
 }
 
 /// The callouts: which key, its tag, and the point on the device it points to.
@@ -90,6 +93,9 @@ pub fn picture(ui: &mut egui::Ui, inp: &PictureInput) -> PictureOutput {
         if resp.double_clicked() || resp.secondary_clicked() {
             out.double_clicked = Some(key);
         }
+        if resp.hovered() {
+            out.hovered = Some(key);
+        }
         if let Some(m) = inp.profile.mapping(inp.bank, key) {
             resp.clone().on_hover_text(format!("{} — {}", key.name(), m.display_name()));
         }
@@ -117,12 +123,18 @@ pub fn picture(ui: &mut egui::Ui, inp: &PictureInput) -> PictureOutput {
             pal.accent()
         } else if selected {
             pal.accent_bg()
-        } else if resp.hovered() {
+        } else if resp.hovered() || inp.highlight == Some(*key) {
             pal.hover()
         } else {
             Color32::TRANSPARENT
         };
-        let stroke = if selected { Stroke::new(1.5, pal.accent()) } else { Stroke::NONE };
+        let stroke = if selected {
+            Stroke::new(1.5, pal.accent())
+        } else if inp.highlight == Some(*key) || resp.hovered() {
+            Stroke::new(1.0, pal.border_strong())
+        } else {
+            Stroke::NONE
+        };
         painter.add(egui::Shape::convex_polygon(poly.clone(), fill, stroke));
         let name_c = if pressed {
             Color32::WHITE
@@ -170,8 +182,8 @@ pub fn picture(ui: &mut egui::Ui, inp: &PictureInput) -> PictureOutput {
             (pal.accent_bg(), Stroke::new(1.5, pal.accent()))
         } else if is_edit_bank {
             (pal.accent_bg(), Stroke::new(1.0, pal.accent()))
-        } else if resp.hovered() {
-            (pal.hover(), Stroke::NONE)
+        } else if resp.hovered() || inp.highlight == Some(key) {
+            (pal.hover(), Stroke::new(1.0, pal.border_strong()))
         } else {
             (Color32::TRANSPARENT, Stroke::NONE)
         };
@@ -192,17 +204,11 @@ pub fn picture(ui: &mut egui::Ui, inp: &PictureInput) -> PictureOutput {
     let sr = ring.width().min(ring.height()) / 2.0;
     let sresp = interact(Rect::from_center_size(sc, vec2(sr * 2.0, sr * 2.0)), StickPress, "stick", &mut out);
     let pressed = inp.pressed.contains(&StickPress);
-    if inp.selected == Some(StickPress) || sresp.hovered() {
+    if inp.selected == Some(StickPress) || sresp.hovered() || inp.highlight == Some(StickPress) {
         painter.circle_stroke(sc, sr * 0.95, Stroke::new(1.5, if inp.selected == Some(StickPress) { pal.accent() } else { pal.border_strong() }));
     }
-    let dz = inp.profile.stick_deadzone as f32 / 128.0 * sr;
-    let (cx, cy) = inp.stick_center.unwrap_or((128, 128));
-    let off = vec2((cx as f32 - 128.0) / 128.0, (cy as f32 - 128.0) / 128.0) * sr;
-    painter.circle_stroke(sc + off, dz, Stroke::new(1.0, pal.border_strong()));
-    let pos = vec2((inp.stick.0 as f32 - 128.0) / 128.0, (inp.stick.1 as f32 - 128.0) / 128.0) * sr * 0.7;
-    let moved = pos.length() > 1.5 * scale;
-    if pressed || moved {
-        painter.circle(sc + pos, 9.0 * scale, if pressed { pal.accent() } else { pal.accent_bg() }, Stroke::new(1.5, pal.accent()));
+    if pressed {
+        painter.circle(sc, sr * 0.45, pal.accent(), Stroke::NONE);
     }
 
     // Callouts for the stick directions and thumb buttons, like Logitech's software.
@@ -225,7 +231,7 @@ pub fn picture(ui: &mut egui::Ui, inp: &PictureInput) -> PictureOutput {
             (pal.accent(), Stroke::new(1.0, pal.accent()))
         } else if selected {
             (pal.accent_bg(), Stroke::new(1.5, pal.accent()))
-        } else if resp.hovered() {
+        } else if resp.hovered() || inp.highlight == Some(key) {
             (pal.hover(), Stroke::new(1.0, pal.border_strong()))
         } else {
             (pal.card(), Stroke::new(1.0, if mapping.is_some() { pal.border_strong() } else { pal.border() }))
@@ -259,6 +265,42 @@ pub fn picture(ui: &mut egui::Ui, inp: &PictureInput) -> PictureOutput {
         job.wrap.overflow_character = Some('…');
         let g = ui.painter().layout_job(job);
         painter.galley(pos2(x, kr.center().y - g.size().y / 2.0), g, name_c);
+    }
+
+    // Live stick under the callouts: where the stick is, the deadzone it must leave,
+    // and which directions are on.
+    let area_top = top + total + 22.0;
+    let r = ((H - 8.0 - area_top) / 2.0).min(CALLOUT_W / 2.0 - 4.0);
+    if r > 30.0 {
+        let c = at(CALLOUT_X + CALLOUT_W / 2.0, area_top + r);
+        let rr = r * scale;
+        painter.circle(c, rr, pal.card(), Stroke::new(1.0, pal.border_strong()));
+        let faint = Stroke::new(1.0, pal.border());
+        painter.line_segment([c - vec2(rr, 0.0), c + vec2(rr, 0.0)], faint);
+        painter.line_segment([c - vec2(0.0, rr), c + vec2(0.0, rr)], faint);
+        // A wedge at the rim for each direction, lit while it is on.
+        for (key, dir) in [(StickUp, vec2(0.0, -1.0)), (StickDown, vec2(0.0, 1.0)),
+                           (StickLeft, vec2(-1.0, 0.0)), (StickRight, vec2(1.0, 0.0))] {
+            let on = inp.pressed.contains(&key);
+            let side = vec2(-dir.y, dir.x);
+            let tip = c + dir * (rr - 4.0 * scale);
+            let base = c + dir * (rr - 14.0 * scale);
+            let pts = vec![tip, base + side * 7.0 * scale, base - side * 7.0 * scale];
+            painter.add(egui::Shape::convex_polygon(pts, if on { pal.accent() } else { pal.border_strong() }, Stroke::NONE));
+        }
+        let (cx, cy) = inp.stick_center.unwrap_or((128, 128));
+        let dz = inp.profile.stick_deadzone as f32 / 128.0 * rr;
+        let ac = pal.accent();
+        painter.circle(c, dz, Color32::from_rgba_unmultiplied(ac.r(), ac.g(), ac.b(), 22), Stroke::new(1.0, pal.accent()));
+        let mut pos = vec2(inp.stick.0 as f32 - cx as f32, inp.stick.1 as f32 - cy as f32) / 128.0 * rr;
+        if pos.length() > rr - 10.0 * scale {
+            pos = pos.normalized() * (rr - 10.0 * scale);
+        }
+        let outside = pos.length() > dz;
+        let press = inp.pressed.contains(&StickPress);
+        let head = if press || outside { pal.accent() } else { pal.text() };
+        painter.line_segment([c, c + pos], Stroke::new(1.5, head));
+        painter.circle(c + pos, 9.0 * scale, if press { pal.accent() } else { pal.surface() }, Stroke::new(2.0, head));
     }
     out
 }

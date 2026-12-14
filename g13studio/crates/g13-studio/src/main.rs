@@ -6,6 +6,7 @@ mod app;
 mod g13_art;
 mod hub;
 mod theme;
+mod ui_color;
 mod ui_mapping;
 mod ui_picture;
 

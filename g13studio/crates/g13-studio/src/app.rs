@@ -64,6 +64,11 @@ pub struct StudioApp {
     editing: Option<G13Key>,
     editor: EditorState,
     tab: ProfileTab,
+    /// Key under the pointer on the picture (last frame) and in the key list.
+    hover_pic: Option<G13Key>,
+    hover_list: Option<G13Key>,
+    /// The picture-hovered key the list last scrolled to.
+    scroll_to_hover: Option<G13Key>,
     settings_window: bool,
     pick_app_at: Option<Instant>,
     /// Open windows for the Programs page, and when they were last listed.
@@ -78,6 +83,8 @@ pub struct StudioApp {
     output_paused_for_recording: bool,
     /// Developer aid: keys to show as pressed (G13_STUDIO_PRESS=G5,G6).
     fake_pressed: HashSet<G13Key>,
+    /// Developer aid: a key to show as hovered on the picture (G13_STUDIO_HOVER=G5).
+    fake_hover: Option<G13Key>,
     /// Developer aid: G13_STUDIO_SCREENSHOT=path saves a PNG of the window and exits.
     screenshot: Option<(std::path::PathBuf, Instant, bool)>,
 }
@@ -132,6 +139,9 @@ impl StudioApp {
             editing: None,
             editor: EditorState::default(),
             tab,
+            hover_pic: None,
+            hover_list: None,
+            scroll_to_hover: None,
             settings_window: env("G13_STUDIO_DIALOG") == "settings",
             pick_app_at: None,
             open_windows: (Vec::new(), None),
@@ -142,6 +152,7 @@ impl StudioApp {
             show_log: env("G13_STUDIO_LOG") == "1",
             output_paused_for_recording: false,
             fake_pressed,
+            fake_hover: G13Key::from_script_name(&env("G13_STUDIO_HOVER")),
             screenshot,
         }
         .with_dev_dialog()
@@ -467,6 +478,7 @@ impl StudioApp {
 
     // ------------------------------------------------------------- panel
     fn panel(&mut self, ctx: &egui::Context) {
+        self.hover_list = None;
         let Some(idx) = self.selected_idx() else { return };
         let pal = Pal::of_ctx(ctx);
         self.refresh_script_check(idx);
@@ -550,8 +562,16 @@ impl StudioApp {
                 let w = ui.available_width() - 10.0;
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 32.0), egui::Sense::click());
                 let selected = self.selected_key == Some(k);
-                let fill = if selected { pal.accent_bg() } else if resp.hovered() { pal.hover() } else { pal.card() };
-                let stroke = egui::Stroke::new(1.0, if selected { pal.accent() } else { pal.border() });
+                if resp.hovered() {
+                    self.hover_list = Some(k);
+                }
+                let hot = resp.hovered() || self.hover_pic == Some(k);
+                if self.hover_pic == Some(k) && self.scroll_to_hover != Some(k) {
+                    resp.scroll_to_me(None);
+                    self.scroll_to_hover = Some(k);
+                }
+                let fill = if selected { pal.accent_bg() } else if hot { pal.hover() } else { pal.card() };
+                let stroke = egui::Stroke::new(1.0, if selected { pal.accent() } else if hot { pal.border_strong() } else { pal.border() });
                 ui.painter().rect(rect, 6.0, fill, stroke, egui::StrokeKind::Inside);
                 let y = rect.center().y;
                 ui.painter().text(egui::pos2(rect.left() + 12.0, y), egui::Align2::LEFT_CENTER, short_key_name(k),
@@ -659,9 +679,14 @@ impl StudioApp {
                     stick,
                     stick_center: center,
                     selected: self.selected_key,
+                    highlight: self.hover_list,
                 };
                 picture(ui, &inp)
             }).inner;
+            self.hover_pic = out.hovered.or(self.fake_hover);
+            if out.hovered.is_none() {
+                self.scroll_to_hover = None;
+            }
             // M1–M3 on the picture switch the bank being edited, like the top bar.
             let bank_key = out.clicked.or(out.double_clicked).and_then(|k| k.bank_index());
             if let Some(b) = bank_key {
@@ -837,17 +862,24 @@ impl StudioApp {
     }
 
     fn lighting_page(&mut self, ui: &mut egui::Ui, idx: usize) {
-        let p = &mut self.profiles[idx];
-        theme::section(ui, "BACKLIGHT");
         ui.horizontal(|ui| {
-            for b in 0..3 {
-                ui.label(format!("M{}", b + 1));
-                ui.color_edit_button_srgb(&mut p.colors[b]);
-                ui.add_space(12.0);
-            }
+            theme::section(ui, "Backlight");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let banks = [(0usize, "M1"), (1, "M2"), (2, "M3")];
+                let before = self.edit_bank;
+                if theme::segmented(ui, &mut self.edit_bank, &banks) {
+                    let now = std::mem::replace(&mut self.edit_bank, before);
+                    self.close_editor();
+                    self.edit_bank = now;
+                }
+            });
         });
-        ui.add_space(10.0);
-        theme::section(ui, "STICK");
+        ui.add_space(8.0);
+        let bank = self.edit_bank;
+        let p = &mut self.profiles[idx];
+        crate::ui_color::backlight_picker(ui, egui::Id::new(("backlight", p.id, bank)), &mut p.colors[bank]);
+        ui.add_space(18.0);
+        theme::section(ui, "Stick");
         ui.horizontal(|ui| {
             ui.label("Deadzone");
             ui.add(egui::Slider::new(&mut p.stick_deadzone, 10..=120));

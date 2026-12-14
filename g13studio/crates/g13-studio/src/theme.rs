@@ -274,6 +274,19 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     resp
 }
 
+/// A small sun, for brightness.
+pub fn sun_icon(ui: &mut Ui, color: Color32) {
+    let (r, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
+    let c = r.center();
+    let p = ui.painter();
+    p.circle_stroke(c, 4.0, Stroke::new(1.5, color));
+    for i in 0..8 {
+        let a = i as f32 * std::f32::consts::TAU / 8.0;
+        let d = vec2(a.cos(), a.sin());
+        p.line_segment([c + d * 6.5, c + d * 9.5], Stroke::new(1.5, color));
+    }
+}
+
 fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
     Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
