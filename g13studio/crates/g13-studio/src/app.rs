@@ -1,5 +1,5 @@
-//! The main window: a top bar (profile, bank, settings), the G13 in the middle, a key
-//! editor that opens underneath when you double-click a key, and a status bar.
+//! The main window: a top bar (profile, bank, settings), the G13 in the middle, a
+//! tabbed panel beside it (keys, programs, script, lighting) and a status bar.
 
 use crate::hub::{self, LogKind, Shared};
 use crate::theme::{self, Icon, Pal, AMBER, RED};
@@ -18,9 +18,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-/// Pages of the profile settings window.
+/// Tabs of the side panel.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ProfileTab {
+    Keys,
     Apps,
     Script,
     Lighting,
@@ -59,10 +60,10 @@ pub struct StudioApp {
     selected: Option<Uuid>,
     edit_bank: usize,
     selected_key: Option<G13Key>,
-    /// The key whose editor is open under the picture.
+    /// The key whose editor is open in the panel.
     editing: Option<G13Key>,
     editor: EditorState,
-    profile_window: Option<ProfileTab>,
+    tab: ProfileTab,
     settings_window: bool,
     pick_app_at: Option<Instant>,
     /// Open windows for the Programs page, and when they were last listed.
@@ -110,11 +111,11 @@ impl StudioApp {
             .or(settings.default_profile)
             .or(profiles.first().map(|p| p.id));
         let selected_key = G13Key::from_script_name(&env("G13_STUDIO_KEY"));
-        let profile_window = match env("G13_STUDIO_TAB").as_str() {
-            "apps" => Some(ProfileTab::Apps),
-            "script" => Some(ProfileTab::Script),
-            "lighting" => Some(ProfileTab::Lighting),
-            _ => None,
+        let tab = match env("G13_STUDIO_TAB").as_str() {
+            "apps" => ProfileTab::Apps,
+            "script" => ProfileTab::Script,
+            "lighting" => ProfileTab::Lighting,
+            _ => ProfileTab::Keys,
         };
         let fake_pressed = env("G13_STUDIO_PRESS").split(',').filter_map(G13Key::from_script_name).collect();
         let screenshot = std::env::var("G13_STUDIO_SCREENSHOT").ok().map(|p| (p.into(), Instant::now(), false));
@@ -130,7 +131,7 @@ impl StudioApp {
             selected_key,
             editing: None,
             editor: EditorState::default(),
-            profile_window,
+            tab,
             settings_window: env("G13_STUDIO_DIALOG") == "settings",
             pick_app_at: None,
             open_windows: (Vec::new(), None),
@@ -236,6 +237,7 @@ impl StudioApp {
         self.drop_unused_new_key();
         self.selected_key = Some(k);
         self.editing = Some(k);
+        self.tab = ProfileTab::Keys;
         let Some(idx) = self.selected_idx() else { return };
         let p = &mut self.profiles[idx];
         if k.bank_index().is_none() && !p.banks[self.edit_bank].map.contains_key(&k) {
@@ -271,20 +273,31 @@ impl StudioApp {
     // ------------------------------------------------------------- top bar
     fn top_bar(&mut self, ctx: &egui::Context) {
         let pal = Pal::of_ctx(ctx);
-        let active = self.shared.live.lock().unwrap().active;
-        let frame = egui::Frame::new().fill(pal.surface()).inner_margin(egui::Margin::symmetric(14, 0));
+        let (active, connected) = {
+            let l = self.shared.live.lock().unwrap();
+            (l.active, l.connected)
+        };
+        let frame = egui::Frame::new().fill(pal.surface()).inner_margin(egui::Margin::symmetric(16, 0))
+            .stroke(egui::Stroke::new(1.0, pal.border()));
         let mut act: Option<ProfileAction> = None;
-        egui::TopBottomPanel::top("top").exact_height(54.0).frame(frame).show(ctx, |ui| {
+        egui::TopBottomPanel::top("top").exact_height(56.0).frame(frame).show(ctx, |ui| {
+            let Some(idx) = self.selected_idx() else { return };
+            let full = ui.max_rect();
             ui.horizontal_centered(|ui| {
-                let Some(idx) = self.selected_idx() else { return };
-                // Profile switcher and profile actions.
+                ui.label(theme::caps("G13 Studio", 15.0, pal.text()));
+            });
+            // Profile and bank, centred in the bar (or after the title when narrow).
+            let group_w = 420.0;
+            let left = if full.width() > 1000.0 { full.center().x - group_w / 2.0 } else { full.left() + 140.0 };
+            let group = egui::Rect::from_min_size(egui::pos2(left, full.top()), egui::vec2(group_w, full.height()));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(group).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
                 let name = self.profiles[idx].name.clone();
                 egui::ComboBox::from_id_salt("profile-switch")
-                    .selected_text(RichText::new(&name).strong().size(15.0))
-                    .width(230.0)
+                    .selected_text(RichText::new(&name).font(theme::bold(14.5)))
+                    .width(250.0)
                     .height(480.0)
                     .show_ui(ui, |ui| {
-                        ui.set_min_width(260.0);
+                        ui.set_min_width(270.0);
                         for p in &self.profiles {
                             let mut notes = Vec::new();
                             if Some(p.id) == active { notes.push("active"); }
@@ -298,7 +311,7 @@ impl StudioApp {
                         for (label, a) in [
                             ("New profile", ProfileAction::New),
                             ("Duplicate this profile", ProfileAction::Duplicate),
-                            ("Rename and settings…", ProfileAction::Settings),
+                            ("Rename and programs", ProfileAction::Settings),
                             ("Delete this profile…", ProfileAction::Delete),
                         ] {
                             if ui.selectable_label(false, label).clicked() {
@@ -316,7 +329,6 @@ impl StudioApp {
                             }
                         }
                     });
-                ui.add_space(6.0);
                 let banks = [(0usize, "M1"), (1, "M2"), (2, "M3")];
                 let before = self.edit_bank;
                 if theme::segmented(ui, &mut self.edit_bank, &banks) {
@@ -324,32 +336,24 @@ impl StudioApp {
                     self.close_editor();
                     self.edit_bank = now;
                 }
-                ui.add_space(6.0);
-                let p = &self.profiles[idx];
-                let apps_text = match p.apps.len() {
-                    0 => "Profile settings".to_string(),
-                    1 => format!("Switches with {}", p.apps[0].file_name()),
-                    n => format!("Switches with {n} apps"),
-                };
-                if ui.button(apps_text).clicked() {
-                    self.profile_window = Some(ProfileTab::Apps);
+            });
+            let right = egui::Rect::from_min_max(egui::pos2(group.right() + 10.0, full.top()), full.max);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+                if ui.button("Settings").clicked() {
+                    self.settings_window = true;
                 }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Settings").clicked() {
-                        self.settings_window = true;
-                    }
-                    let out = self.settings.output_enabled;
-                    let btn = if out {
-                        egui::Button::new(RichText::new("Output on").color(pal.accent()))
-                            .fill(pal.accent_bg()).stroke(egui::Stroke::new(1.0, pal.accent()))
-                    } else {
-                        egui::Button::new(RichText::new("Output paused").color(AMBER))
-                    };
-                    if ui.add(btn).clicked() {
-                        self.settings.output_enabled = !out;
-                    }
-                });
+                ui.add_space(6.0);
+                let mut out = self.settings.output_enabled;
+                let label = if out { "Output" } else { "Output paused" };
+                if theme::toggle(ui, &mut out, label).changed() {
+                    self.settings.output_enabled = out;
+                }
+                ui.add_space(14.0);
+                if connected {
+                    ui.label(RichText::new("Connected").size(13.0).color(pal.good()));
+                } else {
+                    ui.label(RichText::new("Not connected").size(13.0).color(RED));
+                }
             });
         });
         match act {
@@ -360,7 +364,7 @@ impl StudioApp {
             Some(ProfileAction::New) => {
                 let n = self.profiles.len() + 1;
                 self.add_profile(Profile::new(&format!("Profile {n}")));
-                self.profile_window = Some(ProfileTab::Apps);
+                self.tab = ProfileTab::Apps;
             }
             Some(ProfileAction::Duplicate) => {
                 if let Some(i) = self.selected_idx() {
@@ -368,7 +372,7 @@ impl StudioApp {
                     self.add_profile(d);
                 }
             }
-            Some(ProfileAction::Settings) => self.profile_window = Some(ProfileTab::Apps),
+            Some(ProfileAction::Settings) => self.tab = ProfileTab::Apps,
             Some(ProfileAction::Delete) => {
                 if self.profiles.len() > 1 {
                     if let Some(id) = self.selected {
@@ -388,20 +392,14 @@ impl StudioApp {
     // ----------------------------------------------------------- status bar
     fn status_bar(&mut self, ctx: &egui::Context) {
         let pal = Pal::of_ctx(ctx);
-        let (connected, active, reason, lcore, live_bank) = {
+        let (active, reason, lcore, live_bank) = {
             let l = self.shared.live.lock().unwrap();
-            (l.connected, l.active, l.reason.clone(), l.lcore_running, l.bank)
+            (l.active, l.reason.clone(), l.lcore_running, l.bank)
         };
         let frame = egui::Frame::new().fill(pal.surface()).inner_margin(egui::Margin::symmetric(14, 0));
         egui::TopBottomPanel::bottom("status").exact_height(30.0).frame(frame).show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
                 let small = |t: String, c| RichText::new(t).size(12.5).color(c);
-                if connected {
-                    ui.label(small("G13 connected".into(), pal.muted()));
-                } else {
-                    ui.label(small("G13 not found — plug it in".into(), RED));
-                }
-                ui.add_space(14.0);
                 let name = active.and_then(|id| self.profiles.iter().find(|p| p.id == id)).map(|p| p.name.clone());
                 let why = match &reason {
                     ActiveReason::Focused(exe) => format!("{exe} is in front"),
@@ -461,75 +459,173 @@ impl StudioApp {
             });
     }
 
-    // ---------------------------------------------------------- key editor
-    fn editor_panel(&mut self, ctx: &egui::Context) {
-        let (Some(key), Some(idx)) = (self.editing, self.selected_idx()) else { return };
+    // ------------------------------------------------------------- panel
+    fn panel(&mut self, ctx: &egui::Context) {
+        let Some(idx) = self.selected_idx() else { return };
         let pal = Pal::of_ctx(ctx);
-        let bank = self.edit_bank;
         self.refresh_script_check(idx);
-        let frame = egui::Frame::new().fill(pal.surface()).inner_margin(egui::Margin { left: 18, right: 18, top: 12, bottom: 12 });
+        let frame = egui::Frame::new().fill(pal.surface()).inner_margin(egui::Margin { left: 18, right: 18, top: 4, bottom: 12 })
+            .stroke(egui::Stroke::new(1.0, pal.border()));
         let mut close = false;
-        // Dock the editor on whichever side leaves the G13 bigger: right in a wide
-        // window, bottom in a tall one.
+        // Dock on whichever side leaves the G13 bigger: right in a wide window,
+        // bottom in a tall one.
         let avail = ctx.available_rect();
-        let (side_w, bottom_h) = (440.0, (avail.height() * 0.42).clamp(240.0, 360.0));
+        let (side_w, bottom_h) = (460.0, (avail.height() * 0.45).clamp(260.0, 420.0));
         let fit = |w: f32, h: f32| (w / crate::ui_picture::W).min(h / crate::ui_picture::H);
         let on_side = fit(avail.width() - side_w, avail.height()) >= fit(avail.width(), avail.height() - bottom_h);
         let body = |ui: &mut egui::Ui| {
-                let p = &mut self.profiles[idx];
-                let mut slot = p.banks[bank].map.get(&key).cloned();
-                let before = slot.clone();
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(key.name()).size(20.0).strong());
-                    ui.label(RichText::new(format!("bank M{}", bank + 1)).color(pal.muted()));
-                    if key.bank_index().is_none() {
+            let tabs = [(ProfileTab::Keys, "Keys"), (ProfileTab::Apps, "Programs"), (ProfileTab::Script, "Script"), (ProfileTab::Lighting, "Lighting")];
+            theme::tabs(ui, &mut self.tab, &tabs);
+            ui.add_space(12.0);
+            match self.tab {
+                ProfileTab::Keys => match self.editing {
+                    Some(k) => self.key_editor(ui, idx, k, &mut close),
+                    None => self.key_list(ui, idx),
+                },
+                ProfileTab::Apps => {
+                    egui::ScrollArea::vertical().id_salt("apps-page").auto_shrink([false, false]).show(ui, |ui| {
+                        self.profile_header(ui, idx);
                         ui.add_space(10.0);
-                        let mut label = slot.as_ref().map(|m| m.label.clone()).unwrap_or_default();
-                        let w = (ui.available_width() - 120.0).clamp(100.0, 260.0);
-                        let field = egui::TextEdit::singleline(&mut label).hint_text("Name").desired_width(w);
-                        if ui.add_enabled(slot.is_some(), field).changed() {
-                            if let Some(m) = slot.as_mut() {
-                                m.label = label;
-                            }
-                        }
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if theme::icon_button(ui, Icon::Close, "Close").clicked() {
-                            close = true;
-                        }
-                        if slot.is_some() && ui.button("Clear").clicked() {
-                            self.editor.stop_recording();
-                            slot = None;
-                        }
+                        self.apps_page(ui, idx);
                     });
-                });
-                ui.add_space(6.0);
-                egui::ScrollArea::vertical().id_salt("editor-scroll").auto_shrink([false, false]).show(ui, |ui| {
-                    mapping_editor(ui, key, &mut slot, &mut self.editor);
-                });
-                if slot != before {
-                    match slot {
-                        Some(m) => { p.banks[bank].map.insert(key, m); }
-                        None => { p.banks[bank].map.remove(&key); }
-                    }
                 }
-            };
+                ProfileTab::Script => self.script_page(ui, idx),
+                ProfileTab::Lighting => {
+                    egui::ScrollArea::vertical().id_salt("light-page").auto_shrink([false, false]).show(ui, |ui| {
+                        self.lighting_page(ui, idx);
+                    });
+                }
+            }
+        };
         if on_side {
-            egui::SidePanel::right("editor-side").resizable(true).default_width(side_w).min_width(360.0)
+            egui::SidePanel::right("panel-side").resizable(true).default_width(side_w).min_width(380.0)
                 .max_width(avail.width() * 0.6).frame(frame).show(ctx, body);
         } else {
-            egui::TopBottomPanel::bottom("editor-bottom").resizable(true).default_height(bottom_h)
-                .min_height(200.0).max_height(avail.height() * 0.7).frame(frame).show(ctx, body);
+            egui::TopBottomPanel::bottom("panel-bottom").resizable(true).default_height(bottom_h)
+                .min_height(220.0).max_height(avail.height() * 0.7).frame(frame).show(ctx, body);
         }
         let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !self.editor.is_recording()
-            && self.profile_window.is_none() && !self.settings_window && matches!(self.dialog, Dialog::None);
-        // Recording ended (key pressed, Esc, or another action chosen): a blank key
-        // that still has no key goes back to unmapped.
+            && !self.settings_window && matches!(self.dialog, Dialog::None) && !ctx.wants_keyboard_input();
+        // Recording ended (key pressed, or another action chosen): a blank key that
+        // still has no key goes back to unmapped.
         if !self.editor.recording_keys {
             self.drop_unused_new_key();
         }
-        if close || escape {
+        if close || (escape && self.editing.is_some()) {
             self.close_editor();
+        }
+    }
+
+    /// Name and default-profile switch, at the top of the Programs tab.
+    fn profile_header(&mut self, ui: &mut egui::Ui, idx: usize) {
+        theme::section(ui, "Profile");
+        let p = &mut self.profiles[idx];
+        ui.add(egui::TextEdit::singleline(&mut p.name).font(theme::bold(16.0)).desired_width(ui.available_width() - 10.0));
+        let mut d = self.settings.default_profile == Some(p.id);
+        if theme::toggle(ui, &mut d, "Default profile").changed() && d {
+            self.settings.default_profile = Some(p.id);
+        }
+    }
+
+    /// Every key of the bank with what it does; click one to edit it.
+    fn key_list(&mut self, ui: &mut egui::Ui, idx: usize) {
+        let pal = Pal::of(ui);
+        let bank = self.edit_bank;
+        let mut job = theme::caps(&format!("{} ", self.profiles[idx].name), 13.0, pal.text());
+        job.append(&format!("M{}", bank + 1), 0.0, egui::TextFormat { font_id: theme::bold(13.0), color: pal.accent(), ..Default::default() });
+        ui.label(job);
+        ui.add_space(6.0);
+        let mut open: Option<(G13Key, bool)> = None;
+        egui::ScrollArea::vertical().id_salt("key-list").auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            let p = &self.profiles[idx];
+            for k in g13_core::keys::ALL_KEYS.iter().copied().filter(|k| k.bank_index().is_none()) {
+                let m = p.banks[bank].map.get(&k);
+                let w = ui.available_width() - 10.0;
+                let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 32.0), egui::Sense::click());
+                let selected = self.selected_key == Some(k);
+                let fill = if selected { pal.accent_bg() } else if resp.hovered() { pal.hover() } else { pal.card() };
+                let stroke = egui::Stroke::new(1.0, if selected { pal.accent() } else { pal.border() });
+                ui.painter().rect(rect, 6.0, fill, stroke, egui::StrokeKind::Inside);
+                let y = rect.center().y;
+                ui.painter().text(egui::pos2(rect.left() + 12.0, y), egui::Align2::LEFT_CENTER, short_key_name(k),
+                                  theme::bold(12.5), if selected { pal.accent() } else { pal.muted() });
+                match m {
+                    Some(m) => {
+                        let name = m.display_name();
+                        let summary = m.action.summary();
+                        let x = rect.left() + 96.0;
+                        let g = ui.painter().layout(name.clone(), egui::FontId::proportional(14.0), pal.text(), rect.right() - x - 120.0);
+                        ui.painter().galley(egui::pos2(x, y - g.size().y / 2.0), g, pal.text());
+                        if summary != name {
+                            ui.painter().text(egui::pos2(rect.right() - 12.0, y), egui::Align2::RIGHT_CENTER, summary,
+                                              egui::FontId::proportional(12.5), pal.accent());
+                        }
+                    }
+                    None => {
+                        ui.painter().text(egui::pos2(rect.left() + 96.0, y), egui::Align2::LEFT_CENTER, "—",
+                                          egui::FontId::proportional(14.0), pal.faint());
+                    }
+                }
+                if resp.clicked() {
+                    open = Some((k, false));
+                }
+                if resp.double_clicked() || resp.secondary_clicked() {
+                    open = Some((k, true));
+                }
+            }
+        });
+        match open {
+            Some((k, true)) => self.open_editor(k),
+            Some((k, false)) => {
+                self.selected_key = Some(k);
+                self.editing = Some(k);
+            }
+            None => {}
+        }
+    }
+
+    /// The editor for one key: what it does, when, and its name.
+    fn key_editor(&mut self, ui: &mut egui::Ui, idx: usize, key: G13Key, close: &mut bool) {
+        let pal = Pal::of(ui);
+        let bank = self.edit_bank;
+        let p = &mut self.profiles[idx];
+        let mut slot = p.banks[bank].map.get(&key).cloned();
+        let before = slot.clone();
+        ui.horizontal(|ui| {
+            if theme::icon_button(ui, Icon::Back, "All keys").clicked() {
+                *close = true;
+            }
+            let mut job = theme::caps("Edit ", 14.0, pal.text());
+            job.append(key.name(), 0.0, egui::TextFormat { font_id: theme::bold(14.0), color: pal.accent(), extra_letter_spacing: 0.6, ..Default::default() });
+            job.append(&format!("   M{}", bank + 1), 0.0, egui::TextFormat { font_id: theme::bold(12.0), color: pal.muted(), ..Default::default() });
+            ui.label(job);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if slot.is_some() && ui.button("Clear").clicked() {
+                    self.editor.stop_recording();
+                    slot = None;
+                }
+            });
+        });
+        if key.bank_index().is_none() {
+            ui.add_space(4.0);
+            let mut label = slot.as_ref().map(|m| m.label.clone()).unwrap_or_default();
+            let field = egui::TextEdit::singleline(&mut label).hint_text("Name").desired_width(ui.available_width() - 10.0);
+            if ui.add_enabled(slot.is_some(), field).changed() {
+                if let Some(m) = slot.as_mut() {
+                    m.label = label;
+                }
+            }
+        }
+        ui.add_space(8.0);
+        egui::ScrollArea::vertical().id_salt("editor-scroll").auto_shrink([false, false]).show(ui, |ui| {
+            mapping_editor(ui, key, &mut slot, &mut self.editor);
+        });
+        if slot != before {
+            match slot {
+                Some(m) => { p.banks[bank].map.insert(key, m); }
+                None => { p.banks[bank].map.remove(&key); }
+            }
         }
     }
 
@@ -571,17 +667,18 @@ impl StudioApp {
             let (clicked, double_clicked) = if bank_key.is_some() { (None, None) } else { (out.clicked, out.double_clicked) };
             if let Some(k) = clicked {
                 self.selected_key = Some(k);
-                if self.editing.is_some() && self.editing != Some(k) {
+                if self.editing != Some(k) {
                     self.editor.stop_recording();
                     self.drop_unused_new_key();
                     self.editing = Some(k);
                 }
+                self.tab = ProfileTab::Keys;
             }
             if let Some(k) = double_clicked {
                 self.open_editor(k);
             }
             // Enter opens the selected key, like double-clicking it.
-            let free = self.profile_window.is_none() && !self.settings_window && matches!(self.dialog, Dialog::None)
+            let free = !self.settings_window && matches!(self.dialog, Dialog::None)
                 && !ui.ctx().wants_keyboard_input();
             if self.editing.is_none() && free && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 if let Some(k) = self.selected_key {
@@ -589,52 +686,6 @@ impl StudioApp {
                 }
             }
         });
-    }
-
-    // ------------------------------------------------------ profile window
-    fn profile_window(&mut self, ctx: &egui::Context) {
-        let (Some(tab), Some(idx)) = (self.profile_window, self.selected_idx()) else { return };
-        let mut tab_now = tab;
-        let mut close = false;
-        let resp = egui::Modal::new(egui::Id::new("profile-settings")).show(ctx, |ui| {
-            ui.set_width(760.0);
-            ui.horizontal(|ui| {
-                let p = &mut self.profiles[idx];
-                ui.add(egui::TextEdit::singleline(&mut p.name).font(egui::TextStyle::Heading).desired_width(300.0));
-                let mut d = self.settings.default_profile == Some(p.id);
-                if theme::toggle(ui, &mut d, "Default profile").changed() && d {
-                    self.settings.default_profile = Some(p.id);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if theme::icon_button(ui, Icon::Close, "Close").clicked() {
-                        close = true;
-                    }
-                });
-            });
-            ui.add_space(4.0);
-            let tabs = [(ProfileTab::Apps, "Programs"), (ProfileTab::Script, "Script"), (ProfileTab::Lighting, "Lighting and stick")];
-            theme::segmented(ui, &mut tab_now, &tabs);
-            ui.add_space(8.0);
-            let h = (ctx.content_rect().height() - 260.0).clamp(240.0, 560.0);
-            egui::ScrollArea::vertical().id_salt("profile-page").max_height(h).auto_shrink([false, true]).show(ui, |ui| {
-                match tab_now {
-                    ProfileTab::Apps => self.apps_page(ui, idx),
-                    ProfileTab::Script => self.script_page(ui, idx),
-                    ProfileTab::Lighting => self.lighting_page(ui, idx),
-                }
-            });
-            ui.add_space(8.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(theme::primary(ui, "Done")).clicked() {
-                    close = true;
-                }
-            });
-        });
-        if close || (resp.should_close() && self.pick_app_at.is_none()) {
-            self.profile_window = None;
-        } else {
-            self.profile_window = Some(tab_now);
-        }
     }
 
     fn apps_page(&mut self, ui: &mut egui::Ui, idx: usize) {
@@ -1168,14 +1219,13 @@ impl eframe::App for StudioApp {
         self.top_bar(ctx);
         self.status_bar(ctx);
         self.activity(ctx);
-        self.editor_panel(ctx);
+        self.panel(ctx);
         self.central(ctx);
-        self.profile_window(ctx);
         self.settings_window(ctx);
         self.dialogs(ctx);
         // Leaving the script page (or its profile) applies the edited script.
         if self.script_draft.is_some()
-            && (self.profile_window != Some(ProfileTab::Script) || self.script_draft.as_ref().map(|d| d.0) != self.selected)
+            && (self.tab != ProfileTab::Script || self.script_draft.as_ref().map(|d| d.0) != self.selected)
         {
             self.apply_script_draft();
         }
@@ -1255,5 +1305,19 @@ mod tests {
         let mut bom = b"\xEF\xBB\xBF".to_vec();
         bom.extend(&one);
         assert_eq!(parse_profiles(&bom).unwrap().len(), 1);
+    }
+}
+
+/// Key names short enough for the key list.
+fn short_key_name(k: G13Key) -> &'static str {
+    match k {
+        G13Key::ThumbLeft => "Thumb L",
+        G13Key::ThumbDown => "Thumb D",
+        G13Key::StickPress => "Stick",
+        G13Key::StickUp => "Up",
+        G13Key::StickDown => "Down",
+        G13Key::StickLeft => "Left",
+        G13Key::StickRight => "Right",
+        k => k.name(),
     }
 }

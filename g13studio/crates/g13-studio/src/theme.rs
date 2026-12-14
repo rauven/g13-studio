@@ -356,6 +356,7 @@ pub fn choice_grid<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[
 
 #[derive(Clone, Copy)]
 pub enum Icon {
+    Back,
     Up,
     Down,
     Close,
@@ -365,6 +366,7 @@ fn paint_icon(p: &Painter, icon: Icon, c: Pos2, s: f32, color: Color32) {
     let st = Stroke::new(1.6, color);
     let pt = |x: f32, y: f32| egui::pos2(c.x + x * s, c.y + y * s);
     match icon {
+        Icon::Back => { p.line_segment([pt(0.2, -0.45), pt(-0.25, 0.0)], st); p.line_segment([pt(-0.25, 0.0), pt(0.2, 0.45)], st); }
         Icon::Up => { p.line_segment([pt(-0.45, 0.2), pt(0.0, -0.25)], st); p.line_segment([pt(0.0, -0.25), pt(0.45, 0.2)], st); }
         Icon::Down => { p.line_segment([pt(-0.45, -0.2), pt(0.0, 0.25)], st); p.line_segment([pt(0.0, 0.25), pt(0.45, -0.2)], st); }
         Icon::Close => { p.line_segment([pt(-0.35, -0.35), pt(0.35, 0.35)], st); p.line_segment([pt(0.35, -0.35), pt(-0.35, 0.35)], st); }
