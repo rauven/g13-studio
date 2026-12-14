@@ -23,43 +23,91 @@ impl Pal {
     pub fn of_ctx(ctx: &egui::Context) -> Pal {
         Pal { dark: ctx.style().visuals.dark_mode }
     }
-    /// Window background.
+    /// Window background (the canvas behind the G13).
     pub fn bg(&self) -> Color32 {
-        if self.dark { Color32::from_rgb(0x17, 0x19, 0x1D) } else { Color32::from_rgb(0xF5, 0xF6, 0xF8) }
+        if self.dark { Color32::from_rgb(0x0B, 0x10, 0x16) } else { Color32::from_rgb(0xF2, 0xF5, 0xF8) }
     }
-    /// Bars, panels, cards, keys.
+    /// Bars and panels.
     pub fn surface(&self) -> Color32 {
-        if self.dark { Color32::from_rgb(0x21, 0x24, 0x2A) } else { Color32::WHITE }
+        if self.dark { Color32::from_rgb(0x11, 0x17, 0x1F) } else { Color32::WHITE }
     }
-    /// Subtle fill for hover rows and the device body.
+    /// Cards inside panels, rows, inputs.
+    pub fn card(&self) -> Color32 {
+        if self.dark { Color32::from_rgb(0x16, 0x1D, 0x27) } else { Color32::from_rgb(0xF7, 0xF9, 0xFB) }
+    }
+    /// Subtle fill for tracks and the device body.
     pub fn subtle(&self) -> Color32 {
-        if self.dark { Color32::from_rgb(0x1C, 0x1F, 0x24) } else { Color32::from_rgb(0xEE, 0xF0, 0xF3) }
+        if self.dark { Color32::from_rgb(0x1B, 0x23, 0x2E) } else { Color32::from_rgb(0xE9, 0xEE, 0xF3) }
     }
     pub fn hover(&self) -> Color32 {
-        if self.dark { Color32::from_rgb(0x2B, 0x2F, 0x36) } else { Color32::from_rgb(0xF0, 0xF2, 0xF5) }
+        if self.dark { Color32::from_rgb(0x20, 0x2A, 0x37) } else { Color32::from_rgb(0xEC, 0xF1, 0xF6) }
     }
     pub fn border(&self) -> Color32 {
-        if self.dark { Color32::from_rgb(0x33, 0x38, 0x40) } else { Color32::from_rgb(0xDD, 0xE1, 0xE6) }
+        if self.dark { Color32::from_rgb(0x24, 0x2E, 0x3B) } else { Color32::from_rgb(0xD9, 0xE0, 0xE7) }
     }
     pub fn border_strong(&self) -> Color32 {
-        if self.dark { Color32::from_rgb(0x4A, 0x50, 0x5A) } else { Color32::from_rgb(0xB8, 0xBF, 0xC8) }
+        if self.dark { Color32::from_rgb(0x36, 0x43, 0x53) } else { Color32::from_rgb(0xB5, 0xC0, 0xCC) }
     }
     pub fn text(&self) -> Color32 {
-        if self.dark { Color32::from_rgb(0xE8, 0xEB, 0xEF) } else { Color32::from_rgb(0x1E, 0x22, 0x28) }
+        if self.dark { Color32::from_rgb(0xE6, 0xEC, 0xF3) } else { Color32::from_rgb(0x15, 0x1B, 0x23) }
     }
     pub fn muted(&self) -> Color32 {
-        if self.dark { Color32::from_rgb(0xA0, 0xA7, 0xB1) } else { Color32::from_rgb(0x5B, 0x63, 0x6E) }
+        if self.dark { Color32::from_rgb(0x8D, 0x9A, 0xAA) } else { Color32::from_rgb(0x56, 0x62, 0x70) }
     }
     pub fn faint(&self) -> Color32 {
-        if self.dark { Color32::from_rgb(0x6E, 0x75, 0x80) } else { Color32::from_rgb(0x93, 0x9A, 0xA4) }
+        if self.dark { Color32::from_rgb(0x5A, 0x66, 0x75) } else { Color32::from_rgb(0x95, 0x9F, 0xAB) }
     }
+    /// Cyan: selection, the active tab, values.
     pub fn accent(&self) -> Color32 {
-        if self.dark { Color32::from_rgb(0x5B, 0x8D, 0xF6) } else { Color32::from_rgb(0x25, 0x63, 0xEB) }
+        if self.dark { Color32::from_rgb(0x22, 0xC8, 0xEE) } else { Color32::from_rgb(0x08, 0x8F, 0xB4) }
     }
-    /// Light accent wash for selected things.
+    /// Dark cyan wash for selected things.
     pub fn accent_bg(&self) -> Color32 {
-        if self.dark { Color32::from_rgb(0x1F, 0x2D, 0x4A) } else { Color32::from_rgb(0xE6, 0xEE, 0xFD) }
+        if self.dark { Color32::from_rgb(0x0C, 0x2A, 0x36) } else { Color32::from_rgb(0xDD, 0xF4, 0xFA) }
     }
+    /// Blue fill of the one main-action button.
+    pub fn primary(&self) -> Color32 {
+        if self.dark { Color32::from_rgb(0x1E, 0x88, 0xF5) } else { Color32::from_rgb(0x15, 0x74, 0xE0) }
+    }
+    pub fn good(&self) -> Color32 {
+        if self.dark { Color32::from_rgb(0x3D, 0xD6, 0x8C) } else { Color32::from_rgb(0x12, 0x8A, 0x50) }
+    }
+}
+
+/// Segoe UI (regular and semibold) from Windows, with egui's fonts as fallback for
+/// symbols. Without them egui's built-in font is used.
+pub fn install_fonts(ctx: &egui::Context) {
+    let dir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
+    let load = |f: &str| std::fs::read(format!("{dir}\\Fonts\\{f}")).ok();
+    let mut fonts = egui::FontDefinitions::default();
+    if let Some(regular) = load("segoeui.ttf") {
+        fonts.font_data.insert("segoe".into(), std::sync::Arc::new(egui::FontData::from_owned(regular)));
+        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "segoe".into());
+    }
+    let mut semi = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    if let Some(bold) = load("seguisb.ttf") {
+        fonts.font_data.insert("segoe-semibold".into(), std::sync::Arc::new(egui::FontData::from_owned(bold)));
+        semi.insert(0, "segoe-semibold".into());
+    }
+    fonts.families.insert(FontFamily::Name("semibold".into()), semi);
+    ctx.set_fonts(fonts);
+}
+
+/// The semibold font at `size`.
+pub fn bold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("semibold".into()))
+}
+
+/// Uppercase, semibold, slightly spaced text for titles and tabs.
+pub fn caps(text: &str, size: f32, color: Color32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(&text.to_uppercase(), 0.0, egui::TextFormat {
+        font_id: bold(size),
+        color,
+        extra_letter_spacing: 0.6,
+        ..Default::default()
+    });
+    job
 }
 
 pub fn preference(mode: ThemeMode) -> egui::ThemePreference {
@@ -100,8 +148,8 @@ pub fn apply(ctx: &egui::Context, mode: ThemeMode) {
             v.window_stroke = Stroke::new(1.0, pal.border());
             v.window_shadow = egui::epaint::Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha(if dark { 110 } else { 40 }) };
             v.popup_shadow = egui::epaint::Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(if dark { 100 } else { 30 }) };
-            v.extreme_bg_color = pal.surface();
-            v.text_edit_bg_color = Some(pal.surface());
+            v.extreme_bg_color = pal.card();
+            v.text_edit_bg_color = Some(pal.card());
             v.faint_bg_color = pal.subtle();
             v.code_bg_color = pal.subtle();
             v.override_text_color = None;
@@ -121,7 +169,7 @@ pub fn apply(ctx: &egui::Context, mode: ThemeMode) {
                 w.fg_stroke = Stroke::new(1.0, pal.text());
             }
             v.widgets.inactive.bg_fill = pal.subtle();
-            v.widgets.inactive.weak_bg_fill = pal.surface();
+            v.widgets.inactive.weak_bg_fill = pal.card();
             v.widgets.inactive.bg_stroke = Stroke::new(1.0, pal.border());
             v.widgets.hovered.bg_fill = pal.hover();
             v.widgets.hovered.weak_bg_fill = pal.hover();
@@ -129,8 +177,8 @@ pub fn apply(ctx: &egui::Context, mode: ThemeMode) {
             v.widgets.active.bg_fill = pal.accent_bg();
             v.widgets.active.weak_bg_fill = pal.accent_bg();
             v.widgets.active.bg_stroke = Stroke::new(1.0, pal.accent());
-            v.widgets.open.bg_fill = pal.surface();
-            v.widgets.open.weak_bg_fill = pal.surface();
+            v.widgets.open.bg_fill = pal.card();
+            v.widgets.open.weak_bg_fill = pal.card();
             v.widgets.open.bg_stroke = Stroke::new(1.0, pal.accent());
             style.visuals = v;
         });
@@ -142,8 +190,8 @@ pub fn apply(ctx: &egui::Context, mode: ThemeMode) {
 /// The one accent-filled button for a view's main action.
 pub fn primary(ui: &Ui, text: &str) -> egui::Button<'static> {
     let pal = Pal::of(ui);
-    egui::Button::new(egui::RichText::new(text.to_string()).color(Color32::WHITE))
-        .fill(pal.accent())
+    egui::Button::new(egui::RichText::new(text.to_string()).color(Color32::WHITE).font(bold(14.0)))
+        .fill(pal.primary())
         .stroke(Stroke::NONE)
 }
 
@@ -155,7 +203,7 @@ pub fn danger(text: &str) -> egui::Button<'static> {
 pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let pal = Pal::of(ui);
     egui::Frame::new()
-        .fill(pal.surface())
+        .fill(pal.card())
         .stroke(Stroke::new(1.0, pal.border()))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(egui::Margin::same(14))
@@ -169,7 +217,66 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 /// A small caption above a group of controls.
 pub fn section(ui: &mut Ui, text: &str) {
     let c = Pal::of(ui).muted();
-    ui.label(egui::RichText::new(text).size(12.0).color(c).strong());
+    ui.label(caps(text, 11.5, c));
+}
+
+/// Underlined uppercase tabs across the full width, like browser-less app tabs.
+/// Returns true when the value changed.
+pub fn tabs<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> bool {
+    let pal = Pal::of(ui);
+    let h = 38.0;
+    let (full, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+    let p = ui.painter().clone();
+    p.hline(full.x_range(), full.bottom() - 0.5, Stroke::new(1.0, pal.border()));
+    let mut x = full.left();
+    let mut changed = false;
+    for (i, (val, label)) in options.iter().enumerate() {
+        let on = *value == *val;
+        let g = ui.painter().layout_job(caps(label, 12.5, if on { pal.text() } else { pal.muted() }));
+        let w = g.size().x + 28.0;
+        let r = Rect::from_min_size(egui::pos2(x, full.top()), vec2(w, h));
+        x += w;
+        let resp = ui.interact(r, ui.id().with(("tab", *label, i)), Sense::click());
+        let color = if on { pal.text() } else if resp.hovered() { pal.text() } else { pal.muted() };
+        let g = ui.painter().layout_job(caps(label, 12.5, color));
+        p.galley(egui::pos2(r.center().x - g.size().x / 2.0, r.center().y - g.size().y / 2.0), g, color);
+        if on {
+            let bar = Rect::from_min_max(egui::pos2(r.left() + 6.0, r.bottom() - 2.0), egui::pos2(r.right() - 6.0, r.bottom()));
+            p.rect_filled(bar, 1.0, pal.accent());
+        }
+        if resp.clicked() && !on {
+            *value = val.clone();
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// An on/off switch with a label to its right. Returns the response of the whole row.
+pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
+    let pal = Pal::of(ui);
+    let g = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(14.0), pal.text());
+    let sw = vec2(36.0, 20.0);
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(sw.x + 8.0 + g.size().x, 24.0), Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let t = ui.ctx().animate_bool_responsive(resp.id, *on);
+    let track = Rect::from_min_size(egui::pos2(rect.left(), rect.center().y - sw.y / 2.0), sw);
+    let off_fill = if resp.hovered() { pal.border_strong() } else { pal.border() };
+    let fill = lerp_color(off_fill, pal.accent(), t);
+    let p = ui.painter();
+    p.rect_filled(track, sw.y / 2.0, fill);
+    let knob_x = egui::lerp(track.left() + 10.0..=track.right() - 10.0, t);
+    p.circle_filled(egui::pos2(knob_x, track.center().y), 7.0, Color32::WHITE);
+    p.galley(egui::pos2(track.right() + 8.0, rect.center().y - g.size().y / 2.0), g, pal.text());
+    resp
+}
+
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
 }
 
 pub fn hint(ui: &mut Ui, text: &str) {

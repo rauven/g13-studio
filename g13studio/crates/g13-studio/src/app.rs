@@ -91,6 +91,7 @@ impl StudioApp {
             "dark" => ThemeMode::Dark,
             _ => settings.theme,
         };
+        theme::install_fonts(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx, theme_mode);
         if profiles.is_empty() {
             let p = Profile::new("Default");
@@ -601,7 +602,7 @@ impl StudioApp {
                 let p = &mut self.profiles[idx];
                 ui.add(egui::TextEdit::singleline(&mut p.name).font(egui::TextStyle::Heading).desired_width(300.0));
                 let mut d = self.settings.default_profile == Some(p.id);
-                if ui.checkbox(&mut d, "Default profile").changed() && d {
+                if theme::toggle(ui, &mut d, "Default profile").changed() && d {
                     self.settings.default_profile = Some(p.id);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -821,7 +822,7 @@ impl StudioApp {
             }
             ui.add_space(10.0);
             theme::section(ui, "PROFILES");
-            ui.checkbox(&mut self.settings.auto_switch, "Switch profiles automatically by program");
+            theme::toggle(ui, &mut self.settings.auto_switch, "Switch profiles automatically by program");
             ui.horizontal(|ui| {
                 let dir = self.store.dir().display().to_string();
                 let short = if dir.chars().count() > 46 { format!("…{}", dir.chars().skip(dir.chars().count() - 45).collect::<String>()) } else { dir.clone() };

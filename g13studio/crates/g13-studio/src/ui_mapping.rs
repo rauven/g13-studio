@@ -297,7 +297,7 @@ fn timing(ui: &mut egui::Ui, m: &mut Mapping) {
     match &mut m.trigger {
         Trigger::Once { stop_on_release } => match &m.action {
             Action::Keys { .. } | Action::Mouse(MouseAction { op: ButtonOp::Click, button: Some(_), .. }) => {}
-            _ => { ui.checkbox(stop_on_release, "Stop on release"); }
+            _ => { theme::toggle(ui, stop_on_release, "Stop on release"); }
         },
         Trigger::Repeat { count, press_ms, gap_ms, stop_on_release } => {
             ui.horizontal(|ui| {
@@ -307,7 +307,7 @@ fn timing(ui: &mut egui::Ui, m: &mut Mapping) {
                 ui.label("gap");
                 ms(ui, gap_ms, 60_000);
             });
-            ui.checkbox(stop_on_release, "Stop on release");
+            theme::toggle(ui, stop_on_release, "Stop on release");
         }
         Trigger::WhileHeld { press_ms, gap_ms } => {
             ui.horizontal(|ui| {
@@ -320,7 +320,7 @@ fn timing(ui: &mut egui::Ui, m: &mut Mapping) {
     }
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        ui.checkbox(&mut m.jitter.enabled, "Jitter");
+        theme::toggle(ui, &mut m.jitter.enabled, "Jitter");
         ui.add_enabled_ui(m.jitter.enabled, |ui| {
             ui.add(DragValue::new(&mut m.jitter.min_ms).range(-5000..=5000).suffix(" ms"));
             ui.label("to");
