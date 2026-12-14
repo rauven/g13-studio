@@ -157,6 +157,50 @@ pub fn windowed_apps() -> Vec<(String, String)> {
     out
 }
 
+/// Claim the one-instance lock. Returns false if another copy already holds it, after
+/// bringing that copy's window (titled `title`) to the front.
+pub fn single_instance(title: &str) -> bool {
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentProcessId};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE};
+    let name: Vec<u16> = "Local\\G13Studio.SingleInstance".encode_utf16().chain([0]).collect();
+    // The handle is never closed: the lock lasts as long as this process.
+    let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+    if handle.is_null() || unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
+        return true;
+    }
+    struct Find {
+        title: Vec<u16>,
+        me: u32,
+        found: HWND,
+    }
+    unsafe extern "system" fn cb(hwnd: HWND, lp: LPARAM) -> windows_sys::core::BOOL {
+        unsafe {
+            let f = &mut *(lp as *mut Find);
+            let mut buf = [0u16; 64];
+            let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid != f.me && buf[..n.max(0) as usize] == f.title[..] {
+                f.found = hwnd;
+                return 0;
+            }
+            1
+        }
+    }
+    let mut f = Find { title: title.encode_utf16().collect(), me: unsafe { GetCurrentProcessId() }, found: std::ptr::null_mut() };
+    unsafe {
+        EnumWindows(Some(cb), &mut f as *mut _ as LPARAM);
+        if !f.found.is_null() {
+            if IsIconic(f.found) != 0 {
+                ShowWindow(f.found, SW_RESTORE);
+            }
+            SetForegroundWindow(f.found);
+        }
+    }
+    false
+}
+
 /// The character the current keyboard layout prints for a key (unshifted, upper
 /// case), e.g. "Ç" for VK_OEM_2 on a Spanish layout. Dead keys give their accent.
 pub fn layout_label(vk: u16) -> Option<String> {

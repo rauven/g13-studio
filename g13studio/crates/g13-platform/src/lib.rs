@@ -56,6 +56,18 @@ pub fn windowed_apps() -> Vec<(String, String)> {
     Vec::new()
 }
 
+/// Claim the one-instance lock; false if G13 Studio is already running (its window
+/// is brought to the front).
+pub fn single_instance(title: &str) -> bool {
+    #[cfg(windows)]
+    return windows::apps::single_instance(title);
+    #[cfg(not(windows))]
+    {
+        let _ = title;
+        true
+    }
+}
+
 /// What the current keyboard layout prints for a key, if anything.
 pub fn layout_label(vk: u16) -> Option<String> {
     #[cfg(windows)]
