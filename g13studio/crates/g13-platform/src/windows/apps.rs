@@ -162,7 +162,7 @@ pub fn windowed_apps() -> Vec<(String, String)> {
 pub fn single_instance(title: &str) -> bool {
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentProcessId};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW};
     let name: Vec<u16> = "Local\\G13Studio.SingleInstance".encode_utf16().chain([0]).collect();
     // The handle is never closed: the lock lasts as long as this process.
     let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
@@ -192,6 +192,7 @@ pub fn single_instance(title: &str) -> bool {
     unsafe {
         EnumWindows(Some(cb), &mut f as *mut _ as LPARAM);
         if !f.found.is_null() {
+            ShowWindow(f.found, SW_SHOW);
             if IsIconic(f.found) != 0 {
                 ShowWindow(f.found, SW_RESTORE);
             }
@@ -199,6 +200,152 @@ pub fn single_instance(title: &str) -> bool {
         }
     }
     false
+}
+
+/// Put this process's window titled `title` in the notification area: closing the
+/// window hides it to a tray icon; clicking the icon shows it again, and the icon's
+/// menu has Open and Exit. False until the window exists.
+pub fn tray_on_close(title: &str) -> bool {
+    use windows_sys::Win32::Foundation::{LRESULT, WPARAM};
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::Shell::{
+        DefSubclassProc, SetWindowSubclass, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP,
+        NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        AppendMenuW, CreatePopupMenu, DestroyMenu, GetClassLongPtrW, LoadIconW, PostMessageW,
+        RegisterWindowMessageW, SendMessageW, SetForegroundWindow, ShowWindow, TrackPopupMenu,
+        GCLP_HICONSM, ICON_BIG, ICON_SMALL, IDI_APPLICATION, MF_SEPARATOR, MF_STRING, SC_CLOSE,
+        SW_HIDE, SW_SHOW, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE,
+        WM_DESTROY, WM_GETICON, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_SYSCOMMAND,
+    };
+    const TRAY_MSG: u32 = WM_APP + 0x613;
+    const ID: u32 = 1;
+    static TASKBAR_CREATED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    static TIP: std::sync::OnceLock<Vec<u16>> = std::sync::OnceLock::new();
+
+    fn icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
+        let mut d: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+        d.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+        d.hWnd = hwnd;
+        d.uID = ID;
+        d
+    }
+    unsafe fn add_icon(hwnd: HWND) {
+        unsafe {
+            let mut d = icon_data(hwnd);
+            d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+            d.uCallbackMessage = TRAY_MSG;
+            let mut icon = SendMessageW(hwnd, WM_GETICON, ICON_SMALL as WPARAM, 0) as _;
+            if icon == std::ptr::null_mut() {
+                icon = SendMessageW(hwnd, WM_GETICON, ICON_BIG as WPARAM, 0) as _;
+            }
+            if icon == std::ptr::null_mut() {
+                icon = GetClassLongPtrW(hwnd, GCLP_HICONSM) as _;
+            }
+            if icon == std::ptr::null_mut() {
+                icon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
+            }
+            d.hIcon = icon;
+            if let Some(tip) = TIP.get() {
+                let n = tip.len().min(d.szTip.len() - 1);
+                d.szTip[..n].copy_from_slice(&tip[..n]);
+            }
+            Shell_NotifyIconW(NIM_ADD, &d);
+        }
+    }
+    unsafe fn show(hwnd: HWND) {
+        unsafe {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE};
+            ShowWindow(hwnd, SW_SHOW);
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+            SetForegroundWindow(hwnd);
+        }
+    }
+    unsafe fn menu(hwnd: HWND) {
+        unsafe {
+            let m = CreatePopupMenu();
+            let open: Vec<u16> = "Open".encode_utf16().chain([0]).collect();
+            let exit: Vec<u16> = "Exit".encode_utf16().chain([0]).collect();
+            AppendMenuW(m, MF_STRING, 1, open.as_ptr());
+            AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
+            AppendMenuW(m, MF_STRING, 2, exit.as_ptr());
+            let mut pt = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut pt);
+            // Needed so the menu closes when you click elsewhere.
+            SetForegroundWindow(hwnd);
+            let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, std::ptr::null());
+            PostMessageW(hwnd, WM_NULL, 0, 0);
+            DestroyMenu(m);
+            match cmd {
+                1 => show(hwnd),
+                2 => {
+                    Shell_NotifyIconW(NIM_DELETE, &icon_data(hwnd));
+                    PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                }
+                _ => {}
+            }
+        }
+    }
+    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
+        unsafe {
+            match msg {
+                // The close button, Alt+F4 and the taskbar's Close all hide to the tray.
+                WM_SYSCOMMAND if (wp & 0xFFF0) as u32 == SC_CLOSE => {
+                    ShowWindow(hwnd, SW_HIDE);
+                    return 0;
+                }
+                TRAY_MSG => {
+                    match (lp & 0xFFFF) as u32 {
+                        WM_LBUTTONUP => show(hwnd),
+                        WM_RBUTTONUP => menu(hwnd),
+                        _ => {}
+                    }
+                    return 0;
+                }
+                WM_DESTROY => {
+                    Shell_NotifyIconW(NIM_DELETE, &icon_data(hwnd));
+                }
+                // Explorer restarted: put the icon back.
+                m if m != 0 && m == TASKBAR_CREATED.load(std::sync::atomic::Ordering::Relaxed) => add_icon(hwnd),
+                _ => {}
+            }
+            DefSubclassProc(hwnd, msg, wp, lp)
+        }
+    }
+    struct Find {
+        title: Vec<u16>,
+        me: u32,
+        found: HWND,
+    }
+    unsafe extern "system" fn cb(hwnd: HWND, lp: LPARAM) -> windows_sys::core::BOOL {
+        unsafe {
+            let f = &mut *(lp as *mut Find);
+            let mut buf = [0u16; 64];
+            let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == f.me && buf[..n.max(0) as usize] == f.title[..] {
+                f.found = hwnd;
+                return 0;
+            }
+            1
+        }
+    }
+    let mut f = Find { title: title.encode_utf16().collect(), me: unsafe { GetCurrentProcessId() }, found: std::ptr::null_mut() };
+    unsafe {
+        EnumWindows(Some(cb), &mut f as *mut _ as LPARAM);
+        if f.found.is_null() || SetWindowSubclass(f.found, Some(proc), 0x613, 0) == 0 {
+            return false;
+        }
+        let name: Vec<u16> = "TaskbarCreated".encode_utf16().chain([0]).collect();
+        TASKBAR_CREATED.store(RegisterWindowMessageW(name.as_ptr()), std::sync::atomic::Ordering::Relaxed);
+        let _ = TIP.set(title.encode_utf16().collect());
+        add_icon(f.found);
+    }
+    true
 }
 
 /// The character the current keyboard layout prints for a key (unshifted, upper

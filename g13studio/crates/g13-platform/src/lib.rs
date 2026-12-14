@@ -56,6 +56,18 @@ pub fn windowed_apps() -> Vec<(String, String)> {
     Vec::new()
 }
 
+/// Closing the window titled `title` hides it to a tray icon whose menu has Open and
+/// Exit. False until the window exists.
+pub fn tray_on_close(title: &str) -> bool {
+    #[cfg(windows)]
+    return windows::apps::tray_on_close(title);
+    #[cfg(not(windows))]
+    {
+        let _ = title;
+        true
+    }
+}
+
 /// Claim the one-instance lock; false if G13 Studio is already running (its window
 /// is brought to the front).
 pub fn single_instance(title: &str) -> bool {

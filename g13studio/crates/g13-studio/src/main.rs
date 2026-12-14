@@ -24,8 +24,9 @@ fn data_dir() -> PathBuf {
 
 fn main() -> eframe::Result<()> {
     // One copy at a time: two would both drive the G13 and send every key twice.
-    // Screenshot runs (a developer aid) may run beside the real app.
-    if std::env::var_os("G13_STUDIO_SCREENSHOT").is_none() && !g13_platform::single_instance("G13 Studio") {
+    // Developer runs (a screenshot, or a separate data folder) may run beside the real app.
+    let dev_run = std::env::var_os("G13_STUDIO_SCREENSHOT").is_some() || std::env::var_os("G13_STUDIO_DATA").is_some();
+    if !dev_run && !g13_platform::single_instance("G13 Studio") {
         return Ok(());
     }
     let store = g13_core::store::Store::new(data_dir()).expect("create profiles folder");

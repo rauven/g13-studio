@@ -1247,6 +1247,10 @@ impl eframe::App for StudioApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        static CLOSE_HOOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !CLOSE_HOOKED.load(std::sync::atomic::Ordering::Relaxed) && std::env::var_os("G13_STUDIO_SCREENSHOT").is_none() && g13_platform::tray_on_close("G13 Studio") {
+            CLOSE_HOOKED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         // Pause output while recording so the G13 can't type into the recorder.
         let rec = self.editor.is_recording();
         if rec != self.output_paused_for_recording {
