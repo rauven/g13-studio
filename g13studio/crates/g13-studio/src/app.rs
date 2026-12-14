@@ -121,7 +121,7 @@ impl StudioApp {
         let tab = match env("G13_STUDIO_TAB").as_str() {
             "apps" => ProfileTab::Apps,
             "script" => ProfileTab::Script,
-            "lighting" => ProfileTab::Lighting,
+            "lighting" | "device" => ProfileTab::Lighting,
             _ => ProfileTab::Keys,
         };
         let fake_pressed = env("G13_STUDIO_PRESS").split(',').filter_map(G13Key::from_script_name).collect();
@@ -492,7 +492,7 @@ impl StudioApp {
         let fit = |w: f32, h: f32| (w / crate::ui_picture::W).min(h / crate::ui_picture::H);
         let on_side = fit(avail.width() - side_w, avail.height()) >= fit(avail.width(), avail.height() - bottom_h);
         let body = |ui: &mut egui::Ui| {
-            let tabs = [(ProfileTab::Keys, "Keys"), (ProfileTab::Apps, "Programs"), (ProfileTab::Script, "Script"), (ProfileTab::Lighting, "Lighting")];
+            let tabs = [(ProfileTab::Keys, "Keys"), (ProfileTab::Apps, "Programs"), (ProfileTab::Script, "Script"), (ProfileTab::Lighting, "Device")];
             theme::tabs(ui, &mut self.tab, &tabs);
             ui.add_space(12.0);
             match self.tab {

@@ -21,7 +21,7 @@ may react to G-keys. The app shows a warning when it's running.
   name you gave it) and its LCD showing exactly what the device's screen shows, in
   the bank's backlight colour. Beside it is a panel with four tabs: **Keys** (every
   key and what it does; click one to edit it), **Programs** (name, default profile,
-  the programs that switch to it), **Script** and **Lighting**. Clicking a key on the
+  the programs that switch to it), **Script** and **Device** (backlight colours, stick deadzone and button mode). Clicking a key on the
   G13 edits it; double-click or right-click a blank key to start recording straight
   away; Esc goes back to the key list. The panel docks on the right in a wide window
   and at the bottom in a tall one, whichever leaves the G13 bigger. The top bar holds
@@ -67,5 +67,5 @@ when it's present.
 Developer aid: `G13_STUDIO_SCREENSHOT=out.png` saves a screenshot of the window and
 exits. Optional: `G13_STUDIO_PROFILE=<name>`, `G13_STUDIO_KEY=G5` (select a key),
 `G13_STUDIO_EDIT=1` (open its editor), `G13_STUDIO_PRESS=G5,G6` (show keys pressed), `G13_STUDIO_HOVER=G5` (show a key hovered),
-`G13_STUDIO_TAB=apps|script|lighting` (panel tab), `G13_STUDIO_DIALOG=settings|export|import:<file>`,
+`G13_STUDIO_TAB=apps|script|device` (panel tab), `G13_STUDIO_DIALOG=settings|export|import:<file>`,
 `G13_STUDIO_THEME=light|dark`, `G13_STUDIO_SIZE=1000x680`, `G13_STUDIO_LOG=1`.
