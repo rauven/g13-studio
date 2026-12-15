@@ -40,7 +40,8 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title("G13 Studio")
             .with_inner_size(size)
-            .with_min_inner_size([1000.0, 680.0]),
+            .with_min_inner_size([1000.0, 680.0])
+            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("app icon")),
         ..Default::default()
     };
     eframe::run_native("G13 Studio", options, Box::new(|cc| Ok(Box::new(app::StudioApp::new(cc, store)))))

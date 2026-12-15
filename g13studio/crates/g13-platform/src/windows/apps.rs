@@ -218,6 +218,7 @@ pub fn tray_on_close(title: &str) -> bool {
         GCLP_HICONSM, ICON_BIG, ICON_SMALL, IDI_APPLICATION, MF_SEPARATOR, MF_STRING, SC_CLOSE,
         SW_HIDE, SW_SHOW, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE,
         WM_DESTROY, WM_GETICON, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_SYSCOMMAND,
+        GetSystemMetrics, SM_CXICON, SM_CXSMICON, WM_SETICON,
     };
     const TRAY_MSG: u32 = WM_APP + 0x613;
     const ID: u32 = 1;
@@ -236,7 +237,11 @@ pub fn tray_on_close(title: &str) -> bool {
             let mut d = icon_data(hwnd);
             d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
             d.uCallbackMessage = TRAY_MSG;
-            let mut icon = SendMessageW(hwnd, WM_GETICON, ICON_SMALL as WPARAM, 0) as _;
+            // The exe's own icon (resource 1) at the tray size, else whatever the window has.
+            let mut icon = app_icon(GetSystemMetrics(SM_CXSMICON));
+            if icon == std::ptr::null_mut() {
+                icon = SendMessageW(hwnd, WM_GETICON, ICON_SMALL as WPARAM, 0) as _;
+            }
             if icon == std::ptr::null_mut() {
                 icon = SendMessageW(hwnd, WM_GETICON, ICON_BIG as WPARAM, 0) as _;
             }
@@ -253,6 +258,11 @@ pub fn tray_on_close(title: &str) -> bool {
             }
             Shell_NotifyIconW(NIM_ADD, &d);
         }
+    }
+    unsafe fn app_icon(size: i32) -> windows_sys::Win32::UI::WindowsAndMessaging::HICON {
+        use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{LoadImageW, IMAGE_ICON, LR_DEFAULTCOLOR};
+        unsafe { LoadImageW(GetModuleHandleW(std::ptr::null()), 1 as _, IMAGE_ICON, size, size, LR_DEFAULTCOLOR) as _ }
     }
     unsafe fn show(hwnd: HWND) {
         unsafe {
@@ -343,6 +353,13 @@ pub fn tray_on_close(title: &str) -> bool {
         let name: Vec<u16> = "TaskbarCreated".encode_utf16().chain([0]).collect();
         TASKBAR_CREATED.store(RegisterWindowMessageW(name.as_ptr()), std::sync::atomic::Ordering::Relaxed);
         let _ = TIP.set(title.encode_utf16().collect());
+        // Title bar, taskbar and Alt+Tab use the exe's icon too, crisp at each size.
+        for (kind, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
+            let icon = app_icon(GetSystemMetrics(metric));
+            if !icon.is_null() {
+                SendMessageW(f.found, WM_SETICON, kind as WPARAM, icon as LPARAM);
+            }
+        }
         add_icon(f.found);
     }
     true

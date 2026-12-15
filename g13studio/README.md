@@ -65,6 +65,9 @@ may react to G-keys. The app shows a warning when it's running.
 - `crates/g13-platform`: OS parts: HID device (hidapi), `SendInput` output, app detection.
 - `crates/g13-studio`: the egui desktop app.
 
+The app icon (`assets/g13studio.ico`, `assets/icon.png`) is drawn from the traced G13
+by `assets/make_icon.py`; the build embeds it in the exe.
+
 `cargo test` runs the tests. One test reads `..\g13_memory.bin` (a dump of a real G13)
 when it's present.
 
