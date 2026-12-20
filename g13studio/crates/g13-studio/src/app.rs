@@ -703,7 +703,7 @@ impl StudioApp {
                         ui.set_min_width(240.0);
                         ui.add(egui::Label::new(&pr.name).truncate()).on_hover_text(pr.mapping.action.summary());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if theme::small_icon_button(ui, Icon::Close, "Delete preset (its keys keep their setup)").clicked() {
+                            if ui.small_button("Delete").on_hover_text("Linked keys keep their setup").clicked() {
                                 delete = Some(i);
                             }
                             if ui.small_button("Copy").on_hover_text("Use as an independent copy").clicked() {

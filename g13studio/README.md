@@ -51,7 +51,7 @@ may react to G-keys. The app shows a warning when it's running.
   then put it on any key in any profile from "Presets", either as a copy or linked.
   Editing a linked key changes the preset and every key linked to it, whatever G13 key
   or profile they're on; switch "Linked" off to make a key independent again. Presets
-  are kept in `presets.json`; the × next to a preset in the menu deletes it, and the
+  are kept in `presets.json`; "Delete" next to a preset in the menu removes it, and the
   keys that were linked to it become regular keys with the same setup.
 - **Scripts**: per-profile [Rhai](https://rhai.rs) scripts with `on_key_down` /
   `on_key_up` hooks and functions mappings can call (see the Script tab reference).
