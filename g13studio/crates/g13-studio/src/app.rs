@@ -677,7 +677,7 @@ impl StudioApp {
     }
 
     /// Presets for the key being edited: link or copy one in, save the key as one,
-    /// or unlink it.
+    /// unlink it, or delete presets.
     fn preset_bar(&mut self, ui: &mut egui::Ui, slot: &mut Option<Mapping>) {
         let pal = Pal::of(ui);
         let linked = slot.as_ref().and_then(|m| m.preset).and_then(|id| self.presets.iter().position(|p| p.id == id));
@@ -691,7 +691,6 @@ impl StudioApp {
                 }
                 let n = self.presets[i].linked_count(&self.profiles);
                 ui.label(egui::RichText::new(format!("{} · {n} {}", self.presets[i].name, if n == 1 { "key" } else { "keys" })).color(pal.muted()));
-                return;
             }
             let mut apply: Option<(usize, bool)> = None;
             let mut delete: Option<usize> = None;
@@ -702,15 +701,11 @@ impl StudioApp {
                 for (i, pr) in self.presets.iter().enumerate() {
                     ui.horizontal(|ui| {
                         ui.set_min_width(240.0);
-                        let name = ui.add(egui::Label::new(&pr.name).truncate().sense(egui::Sense::click()))
-                            .on_hover_text(pr.mapping.action.summary());
-                        name.context_menu(|ui| {
-                            if ui.button("Delete").clicked() {
-                                delete = Some(i);
-                                ui.close();
-                            }
-                        });
+                        ui.add(egui::Label::new(&pr.name).truncate()).on_hover_text(pr.mapping.action.summary());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if theme::small_icon_button(ui, Icon::Close, "Delete preset (its keys keep their setup)").clicked() {
+                                delete = Some(i);
+                            }
                             if ui.small_button("Copy").on_hover_text("Use as an independent copy").clicked() {
                                 apply = Some((i, false));
                                 ui.close();
@@ -724,6 +719,7 @@ impl StudioApp {
                 }
             });
             if let Some(m) = slot.as_ref()
+                && linked.is_none()
                 && ui.button("Save as preset").clicked()
             {
                 let pr = Preset::from_mapping(m);
@@ -741,6 +737,12 @@ impl StudioApp {
             if let Some(i) = delete {
                 let pr = self.presets.remove(i);
                 pr.unlink_all(&mut self.profiles);
+                // The key on screen is a local copy: unlink it too.
+                if let Some(m) = slot.as_mut()
+                    && m.preset == Some(pr.id)
+                {
+                    m.preset = None;
+                }
             }
         });
     }
