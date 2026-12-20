@@ -8,7 +8,7 @@ use crate::ui_picture::{picture, PictureInput};
 use eframe::egui::{self, RichText};
 use g13_core::keys::G13Key;
 use g13_core::memory;
-use g13_core::model::{Action, AppRule, AppWhen, Mapping, Profile, Settings, ThemeMode};
+use g13_core::model::{Action, AppRule, AppWhen, Mapping, Preset, Profile, Settings, ThemeMode};
 use g13_core::runtime::Command;
 use g13_core::script;
 use g13_core::store::{ActiveReason, Store};
@@ -57,6 +57,9 @@ pub struct StudioApp {
     settings: Settings,
     saved_profiles: Vec<Profile>,
     saved_settings: Settings,
+    /// Saved key setups to reuse on other keys and profiles.
+    presets: Vec<Preset>,
+    saved_presets: Vec<Preset>,
     selected: Option<Uuid>,
     edit_bank: usize,
     selected_key: Option<G13Key>,
@@ -92,6 +95,7 @@ pub struct StudioApp {
 impl StudioApp {
     pub fn new(cc: &eframe::CreationContext<'_>, store: Store) -> Self {
         let (mut profiles, errors) = store.load_profiles();
+        let presets = store.load_presets();
         let mut settings = store.load_settings();
         // Developer aid: G13_STUDIO_THEME=light|dark overrides the saved choice.
         let theme_mode = match std::env::var("G13_STUDIO_THEME").unwrap_or_default().as_str() {
@@ -131,6 +135,8 @@ impl StudioApp {
             shared,
             saved_profiles: profiles.clone(),
             saved_settings: settings.clone(),
+            saved_presets: presets.clone(),
+            presets,
             profiles,
             settings,
             selected,
@@ -225,6 +231,12 @@ impl StudioApp {
             *self.shared.profiles.write().unwrap() = self.profiles.clone();
             self.saved_profiles = self.profiles.clone();
             self.shared.bump();
+        }
+        if self.presets != self.saved_presets {
+            if let Err(e) = self.store.save_presets(&self.presets) {
+                self.shared.log(LogKind::Error, format!("Saving presets: {e}"));
+            }
+            self.saved_presets = self.presets.clone();
         }
         if self.settings != self.saved_settings {
             if let Err(e) = self.store.save_settings(&self.settings) {
@@ -615,8 +627,7 @@ impl StudioApp {
     fn key_editor(&mut self, ui: &mut egui::Ui, idx: usize, key: G13Key, close: &mut bool) {
         let pal = Pal::of(ui);
         let bank = self.edit_bank;
-        let p = &mut self.profiles[idx];
-        let mut slot = p.banks[bank].map.get(&key).cloned();
+        let mut slot = self.profiles[idx].banks[bank].map.get(&key).cloned();
         let before = slot.clone();
         ui.horizontal(|ui| {
             if theme::icon_button(ui, Icon::Back, "All keys").clicked() {
@@ -635,6 +646,8 @@ impl StudioApp {
         });
         if key.bank_index().is_none() {
             ui.add_space(4.0);
+            self.preset_bar(ui, &mut slot);
+            ui.add_space(4.0);
             let mut label = slot.as_ref().map(|m| m.label.clone()).unwrap_or_default();
             let field = egui::TextEdit::singleline(&mut label).hint_text("Name").desired_width(ui.available_width() - 10.0);
             if ui.add_enabled(slot.is_some(), field).changed() {
@@ -648,11 +661,88 @@ impl StudioApp {
             mapping_editor(ui, key, &mut slot, &mut self.editor);
         });
         if slot != before {
-            match slot {
-                Some(m) => { p.banks[bank].map.insert(key, m); }
+            let p = &mut self.profiles[idx];
+            match &slot {
+                Some(m) => { p.banks[bank].map.insert(key, m.clone()); }
                 None => { p.banks[bank].map.remove(&key); }
             }
+            // A linked key's edit is the preset's edit: every linked key follows.
+            if let Some(m) = &slot
+                && let Some(pr) = m.preset.and_then(|id| self.presets.iter_mut().find(|pr| pr.id == id))
+            {
+                pr.update_from(m);
+                pr.apply_to(&mut self.profiles);
+            }
         }
+    }
+
+    /// Presets for the key being edited: link or copy one in, save the key as one,
+    /// or unlink it.
+    fn preset_bar(&mut self, ui: &mut egui::Ui, slot: &mut Option<Mapping>) {
+        let pal = Pal::of(ui);
+        let linked = slot.as_ref().and_then(|m| m.preset).and_then(|id| self.presets.iter().position(|p| p.id == id));
+        ui.horizontal(|ui| {
+            if let Some(i) = linked {
+                let mut on = true;
+                if theme::toggle(ui, &mut on, "Linked").changed() && !on {
+                    if let Some(m) = slot.as_mut() {
+                        m.preset = None;
+                    }
+                }
+                let n = self.presets[i].linked_count(&self.profiles);
+                ui.label(egui::RichText::new(format!("{} · {n} {}", self.presets[i].name, if n == 1 { "key" } else { "keys" })).color(pal.muted()));
+                return;
+            }
+            let mut apply: Option<(usize, bool)> = None;
+            let mut delete: Option<usize> = None;
+            ui.menu_button("Presets", |ui| {
+                if self.presets.is_empty() {
+                    ui.label(egui::RichText::new("None saved").color(pal.muted()));
+                }
+                for (i, pr) in self.presets.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.set_min_width(240.0);
+                        let name = ui.add(egui::Label::new(&pr.name).truncate().sense(egui::Sense::click()))
+                            .on_hover_text(pr.mapping.action.summary());
+                        name.context_menu(|ui| {
+                            if ui.button("Delete").clicked() {
+                                delete = Some(i);
+                                ui.close();
+                            }
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("Copy").on_hover_text("Use as an independent copy").clicked() {
+                                apply = Some((i, false));
+                                ui.close();
+                            }
+                            if ui.small_button("Link").on_hover_text("Use linked: editing it changes every linked key").clicked() {
+                                apply = Some((i, true));
+                                ui.close();
+                            }
+                        });
+                    });
+                }
+            });
+            if let Some(m) = slot.as_ref()
+                && ui.button("Save as preset").clicked()
+            {
+                let pr = Preset::from_mapping(m);
+                let mut linked = m.clone();
+                linked.preset = Some(pr.id);
+                linked.label = pr.name.clone();
+                *slot = Some(linked);
+                self.presets.push(pr);
+                self.presets.sort_by_key(|p| p.name.to_lowercase());
+            }
+            if let Some((i, link)) = apply {
+                self.editor.stop_recording();
+                *slot = Some(self.presets[i].to_mapping(link));
+            }
+            if let Some(i) = delete {
+                let pr = self.presets.remove(i);
+                pr.unlink_all(&mut self.profiles);
+            }
+        });
     }
 
     // -------------------------------------------------------------- central

@@ -1,6 +1,6 @@
 //! Saving profiles/settings as JSON files, and picking the active profile.
 
-use crate::model::{AppWhen, Profile, Settings};
+use crate::model::{AppWhen, Preset, Profile, Settings};
 use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -67,6 +67,20 @@ impl Store {
 
     pub fn save_settings(&self, s: &Settings) -> std::io::Result<()> {
         write_atomic(&self.dir.join("settings.json"), &serde_json::to_vec_pretty(s)?)
+    }
+
+    /// Saved key presets (presets.json), sorted by name.
+    pub fn load_presets(&self) -> Vec<Preset> {
+        let mut v: Vec<Preset> = fs::read_to_string(self.dir.join("presets.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        v.sort_by_key(|p| p.name.to_lowercase());
+        v
+    }
+
+    pub fn save_presets(&self, v: &[Preset]) -> std::io::Result<()> {
+        write_atomic(&self.dir.join("presets.json"), &serde_json::to_vec_pretty(v)?)
     }
 }
 

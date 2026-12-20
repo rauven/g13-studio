@@ -47,6 +47,12 @@ may react to G-keys. The app shows a warning when it's running.
 - **Triggers**: once (keys/buttons held while the G13 key is held); repeat N times
   with press/gap timing, optionally stopping on release; repeat while held.
 - **Jitter**: a random ±range added to every delay.
+- **Presets**: save a key's setup (name, action, trigger, timing) with "Save as preset",
+  then put it on any key in any profile from "Presets", either as a copy or linked.
+  Editing a linked key changes the preset and every key linked to it, whatever G13 key
+  or profile they're on; switch "Linked" off to make a key independent again. Presets
+  are kept in `presets.json`; right-click one in the menu to delete it (its keys keep
+  their setup).
 - **Scripts**: per-profile [Rhai](https://rhai.rs) scripts with `on_key_down` /
   `on_key_up` hooks and functions mappings can call (see the Script tab reference).
 - **Tester**: keys light up live on the picture, the stick dot moves, and the

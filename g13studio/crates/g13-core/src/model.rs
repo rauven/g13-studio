@@ -1,4 +1,4 @@
-﻿//! Profiles, mappings, actions and triggers (the saved data model).
+//! Profiles, mappings, actions and triggers (the saved data model).
 
 use crate::keys::G13Key;
 use serde::{Deserialize, Serialize};
@@ -102,11 +102,82 @@ pub struct Mapping {
     pub action: Action,
     pub trigger: Trigger,
     pub jitter: Jitter,
+    /// The preset this key is linked to: editing the preset changes every linked key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preset: Option<Uuid>,
 }
 
 impl Default for Mapping {
     fn default() -> Self {
-        Mapping { label: String::new(), action: Action::Keys { keys: Vec::new() }, trigger: Trigger::default(), jitter: Jitter::default() }
+        Mapping { label: String::new(), action: Action::Keys { keys: Vec::new() }, trigger: Trigger::default(), jitter: Jitter::default(), preset: None }
+    }
+}
+
+/// A saved key setup (name, action, trigger, timing) to reuse on other keys and
+/// profiles, either as a copy or linked.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Preset {
+    pub id: Uuid,
+    pub name: String,
+    pub mapping: Mapping,
+}
+
+impl Preset {
+    /// A preset from a key's setup; its name is the key's name or action summary.
+    pub fn from_mapping(m: &Mapping) -> Self {
+        let mut mapping = m.clone();
+        mapping.preset = None;
+        Preset { id: Uuid::new_v4(), name: m.display_name(), mapping }
+    }
+
+    /// The setup to put on a key, linked to this preset or as an independent copy.
+    pub fn to_mapping(&self, linked: bool) -> Mapping {
+        let mut m = self.mapping.clone();
+        m.label = self.name.clone();
+        m.preset = linked.then_some(self.id);
+        m
+    }
+
+    /// Take a linked key's (edited) setup as the preset's.
+    pub fn update_from(&mut self, m: &Mapping) {
+        if !m.label.trim().is_empty() {
+            self.name = m.label.clone();
+        }
+        self.mapping = m.clone();
+        self.mapping.preset = None;
+        self.mapping.label = self.name.clone();
+    }
+
+    /// Rewrite every key linked to this preset, in all profiles and banks.
+    /// Returns how many keys changed.
+    pub fn apply_to(&self, profiles: &mut [Profile]) -> usize {
+        let want = self.to_mapping(true);
+        let mut n = 0;
+        for p in profiles {
+            for bank in &mut p.banks {
+                for m in bank.map.values_mut() {
+                    if m.preset == Some(self.id) && *m != want {
+                        *m = want.clone();
+                        n += 1;
+                    }
+                }
+            }
+        }
+        n
+    }
+
+    /// How many keys, across all profiles and banks, are linked to this preset.
+    pub fn linked_count(&self, profiles: &[Profile]) -> usize {
+        profiles.iter().flat_map(|p| &p.banks).flat_map(|b| b.map.values()).filter(|m| m.preset == Some(self.id)).count()
+    }
+
+    /// Keep linked keys' setups as they are but cut the link (used when deleting).
+    pub fn unlink_all(&self, profiles: &mut [Profile]) {
+        for m in profiles.iter_mut().flat_map(|p| &mut p.banks).flat_map(|b| b.map.values_mut()) {
+            if m.preset == Some(self.id) {
+                m.preset = None;
+            }
+        }
     }
 }
 
@@ -458,6 +529,7 @@ mod tests {
             action: Action::Text { text: "hi/ñ".into(), press_ms: 10, gap_ms: 20 },
             trigger: Trigger::Repeat { count: 3, press_ms: 100, gap_ms: 200, stop_on_release: true },
             jitter: Jitter { enabled: true, min_ms: -50, max_ms: 50 },
+            preset: None,
         });
         p.apps.push(AppRule { exe: "game.exe".into(), when: AppWhen::Focused });
         let json = serde_json::to_string(&p).unwrap();
@@ -466,5 +538,34 @@ mod tests {
         let d = p.duplicate();
         assert_ne!(d.id, p.id);
         assert_eq!(d.banks, p.banks);
+    }
+
+    #[test]
+    fn linked_presets_follow_edits() {
+        let ptt = Mapping { label: "Push to talk".into(), action: Action::Keys { keys: vec!["F13".into()] }, ..Default::default() };
+        let mut preset = Preset::from_mapping(&ptt);
+        assert_eq!(preset.name, "Push to talk");
+        let mut a = Profile::new("A");
+        let mut b = Profile::new("B");
+        a.banks[0].map.insert(G13Key::G5, preset.to_mapping(true));
+        b.banks[2].map.insert(G13Key::G20, preset.to_mapping(true));
+        b.banks[0].map.insert(G13Key::G1, preset.to_mapping(false));
+        let mut profiles = vec![a, b];
+        assert_eq!(preset.linked_count(&profiles), 2);
+
+        // Change the hotkey on one linked key: the preset and the other linked key follow,
+        // the copy does not.
+        let mut edited = profiles[0].banks[0].map[&G13Key::G5].clone();
+        edited.action = Action::Keys { keys: vec!["F14".into()] };
+        preset.update_from(&edited);
+        assert_eq!(preset.apply_to(&mut profiles), 2);
+        let keys = |m: &Mapping| match &m.action { Action::Keys { keys } => keys.clone(), _ => vec![] };
+        assert_eq!(keys(&profiles[1].banks[2].map[&G13Key::G20]), vec!["F14"]);
+        assert_eq!(keys(&profiles[1].banks[0].map[&G13Key::G1]), vec!["F13"]);
+        assert_eq!(profiles[1].banks[2].map[&G13Key::G20].label, "Push to talk");
+
+        preset.unlink_all(&mut profiles);
+        assert_eq!(preset.linked_count(&profiles), 0);
+        assert_eq!(keys(&profiles[0].banks[0].map[&G13Key::G5]), vec!["F14"]);
     }
 }
