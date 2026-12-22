@@ -1,4 +1,4 @@
-// Generated from the G13 line drawing by assets/trace.py: geometry in picture pixels.
+// Shapes of the G13 picture (assets/g13.png), in picture pixels.
 use g13_core::keys::G13Key::{self, *};
 pub const ART_W: f32 = 630.0;
 pub const ART_H: f32 = 906.0;

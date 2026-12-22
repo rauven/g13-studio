@@ -242,17 +242,15 @@ mod tests {
         assert!(image_from_pages(&pages[1..]).is_none());
     }
 
-    /// Uses the real dump from this G13 when it is present next to the workspace.
+    /// Reads a dump from a real G13 when G13_MEMORY_DUMP names one.
     #[test]
     fn reads_real_dump_if_available() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../g13_memory.bin");
-        let Ok(raw) = std::fs::read(path) else { return };
+        let Some(path) = std::env::var_os("G13_MEMORY_DUMP") else { return };
+        let raw = std::fs::read(path).unwrap();
         // The dump keeps the page byte: 256 pages of 257 bytes.
         let pages: Vec<Vec<u8>> = raw.chunks(257).map(|c| c.to_vec()).collect();
         let img = image_from_pages(&pages).unwrap();
         let c = read_profiles(&img);
-        assert_eq!(c.containers.len(), 2, "{:?}", c.containers);
-        let names: Vec<&str> = c.profiles.iter().map(|p| p.name.as_str()).collect();
-        assert!(names.contains(&"World of Warcraft"), "{names:?}");
+        assert!(!c.profiles.is_empty(), "{:?}", c.containers);
     }
 }

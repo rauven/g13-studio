@@ -2,7 +2,7 @@
 
 A navy rounded tile holding the G13 in cyan with its LCD lit. Big sizes keep the
 key lines; 16-24 px use the plain silhouette so it stays readable in the tray.
-Run with the repo's .venv: python assets/make_icon.py
+Needs Pillow. Run: python assets/make_icon.py
 """
 import sys
 from pathlib import Path

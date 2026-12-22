@@ -1,15 +1,22 @@
 # G13 Studio
 
-Remapping, macros, scripts and per-app profiles for the Logitech G13, in Rust.
-Windows today; the code is split so macOS, Linux and Android can be added.
+A lightweight, open-source alternative to the aging Logitech Gaming Software for the
+Logitech G13 gamepad. Remap every key, build macros, write scripts and switch profiles
+automatically with the game you're playing, from one small app.
+
+For Windows, written in Rust. The device and mapping code is kept apart from the
+Windows code, so other platforms can be added.
 
 ## Run
 
+You need [Rust](https://rustup.rs) 1.89 or newer.
+
 ```powershell
+cd g13studio
 cargo run --release -p g13-studio
 ```
 
-The exe ends up in `target\release\g13-studio.exe`. Profiles are saved as JSON in
+The exe ends up in `g13studio\target\release\g13-studio.exe`. Profiles are saved as JSON in
 `Documents\G13 Studio` (set `G13_STUDIO_DATA` to use another folder).
 
 Only one copy runs at a time. Closing the window hides it to the notification area
@@ -62,20 +69,22 @@ may react to G-keys. The app shows a warning when it's running.
 
 - **Saving to the G13's memory.** Reading works, but the write protocol is
   undocumented. It needs a USB capture of Logitech Gaming Software saving profiles.
-- Tray icon / start with Windows, the LCD display, and other platforms.
+- Starting with Windows, custom LCD screens, and other platforms.
 
-## Layout
+## Code layout
+
+Everything is in `g13studio`:
 
 - `crates/g13-core`: platform-independent: keys and report decoding, profile model,
   timing engine, scripts, runtime thread, memory format and Logitech import (unit tested).
 - `crates/g13-platform`: OS parts: HID device (hidapi), `SendInput` output, app detection.
 - `crates/g13-studio`: the egui desktop app.
 
-The app icon (`assets/g13studio.ico`, `assets/icon.png`) is drawn from the traced G13
-by `assets/make_icon.py`; the build embeds it in the exe.
+The app icon (`g13studio.ico` and `icon.png` in `crates/g13-studio/assets`) is drawn by
+`make_icon.py` in the same folder; the build embeds it in the exe.
 
-`cargo test` runs the tests. One test reads `..\g13_memory.bin` (a dump of a real G13)
-when it's present.
+`cargo test` runs the tests. Set `G13_MEMORY_DUMP` to a memory dump from a real G13
+(256 pages of 257 bytes) to test reading it too.
 
 Developer aid: `G13_STUDIO_SCREENSHOT=out.png` saves a screenshot of the window and
 exits. Optional: `G13_STUDIO_PROFILE=<name>`, `G13_STUDIO_KEY=G5` (select a key),
@@ -83,3 +92,7 @@ exits. Optional: `G13_STUDIO_PROFILE=<name>`, `G13_STUDIO_KEY=G5` (select a key)
 `G13_STUDIO_TAB=apps|script|device` (panel tab), `G13_STUDIO_DIALOG=settings|export|import:<file>`,
 `G13_STUDIO_THEME=light|dark`, `G13_STUDIO_SIZE=1000x680`, `G13_STUDIO_LOG=1`.
 Screenshot runs, and runs with `G13_STUDIO_DATA` set, can run beside the real app.
+
+## License
+
+[MIT](LICENSE). Not affiliated with or endorsed by Logitech.
