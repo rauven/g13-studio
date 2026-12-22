@@ -1,0 +1,30 @@
+# Builds the Mac app (Apple silicon and Intel) on GitHub's Macs, so it can be made without
+# Apple's tools. Download it from the run's page, under Artifacts.
+name: Mac app
+
+on:
+  push:
+    paths: ["g13studio/**", ".github/workflows/mac.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: g13studio
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: macos/build-app.sh --universal
+      - uses: actions/upload-artifact@v7
+        with:
+          name: G13-Studio-mac
+          path: g13studio/target/G13-Studio-mac.zip
+          if-no-files-found: error
+      # After the upload, so the app can be tried even if a test fails.
+      - run: cargo test --locked

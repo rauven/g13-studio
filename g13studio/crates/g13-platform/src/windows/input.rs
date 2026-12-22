@@ -1,5 +1,6 @@
 //! Output through Win32 `SendInput`.
 
+use crate::args::split_args;
 use g13_core::engine::{Output, Sink};
 use g13_core::model::{MouseButton, MousePos, PosUnit};
 use std::mem::size_of;
@@ -125,30 +126,6 @@ fn button_event(b: MouseButton, up: bool) -> INPUT {
     mouse_input(0, 0, data, if up { up_f } else { down_f })
 }
 
-/// Split a command line into arguments, honouring double quotes.
-fn split_args(s: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut quoted = false;
-    let mut has = false;
-    for c in s.chars() {
-        match c {
-            '"' => { quoted = !quoted; has = true; }
-            c if c.is_whitespace() && !quoted => {
-                if has {
-                    out.push(std::mem::take(&mut cur));
-                    has = false;
-                }
-            }
-            c => { cur.push(c); has = true; }
-        }
-    }
-    if has {
-        out.push(cur);
-    }
-    out
-}
-
 pub fn launch(path: &str, args: &str) -> Result<(), String> {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let path = path.trim().trim_matches('"');
@@ -192,12 +169,6 @@ impl Sink for WinSink {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn args_split() {
-        assert_eq!(split_args(r#"-a "b c" d"#), vec!["-a", "b c", "d"]);
-        assert!(split_args("  ").is_empty());
-    }
 
     #[test]
     fn input_struct_size_matches_win64() {

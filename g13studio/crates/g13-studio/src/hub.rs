@@ -39,6 +39,8 @@ pub struct Live {
     pub active: Option<Uuid>,
     pub reason: ActiveReason,
     pub lcore_running: bool,
+    /// False while macOS blocks sending keys, until the user allows the app.
+    pub output_allowed: bool,
     pub log: VecDeque<LogLine>,
 }
 
@@ -110,6 +112,7 @@ pub fn start(profiles: Vec<Profile>, settings: Settings, ctx: egui::Context) -> 
             active: None,
             reason: ActiveReason::Manual,
             lcore_running: false,
+            output_allowed: true,
             log: VecDeque::new(),
         }),
         runtime_tx: runtime.commands.clone(),
@@ -203,9 +206,18 @@ fn hub(shared: Arc<Shared>, device: Device, runtime: Runtime, dev_rx: Receiver<D
                 if last_running.elapsed() >= Duration::from_secs(2) {
                     running = g13_platform::running_exes();
                     last_running = Instant::now();
+                    let allowed = g13_platform::output_allowed();
+                    let mut live = shared.live.lock().unwrap();
+                    if live.output_allowed != allowed {
+                        live.output_allowed = allowed;
+                        ctx.request_repaint();
+                    }
                 }
                 if last_lcore.elapsed() >= Duration::from_secs(5) {
-                    let on = running.iter().any(|p| p.to_lowercase().ends_with("lcore.exe"));
+                    let on = running.iter().any(|p| {
+                        let p = p.to_lowercase();
+                        p.ends_with("lcore.exe") || p.ends_with("/lcore.app")
+                    });
                     let mut live = shared.live.lock().unwrap();
                     if live.lcore_running != on {
                         live.lcore_running = on;

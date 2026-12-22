@@ -1,7 +1,9 @@
 //! OS-specific parts of G13 Studio behind one small API, so the app compiles
-//! everywhere and gains real support per platform. Only Windows is
-//! implemented today; other platforms get stubs.
+//! everywhere and gains real support per platform. Windows and macOS are
+//! implemented; other platforms get stubs.
 
+#[cfg(any(windows, target_os = "macos", test))]
+mod args;
 pub mod device;
 pub mod lcd;
 
@@ -9,6 +11,20 @@ pub mod lcd;
 mod windows {
     pub mod apps;
     pub mod input;
+}
+
+// The key map has no system calls, so its tests run everywhere.
+#[cfg(any(target_os = "macos", test))]
+mod macos {
+    #[cfg(target_os = "macos")]
+    pub mod access;
+    #[cfg(target_os = "macos")]
+    pub mod apps;
+    #[cfg(target_os = "macos")]
+    pub mod input;
+    #[cfg(target_os = "macos")]
+    pub mod keyboard;
+    pub mod keymap;
 }
 
 use g13_core::engine::Sink;
@@ -20,7 +36,11 @@ pub fn output_sink() -> Arc<dyn Sink> {
     {
         Arc::new(windows::input::WinSink)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        Arc::new(macos::input::MacSink::default())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         struct Unsupported;
         impl Sink for Unsupported {
@@ -36,7 +56,9 @@ pub fn output_sink() -> Arc<dyn Sink> {
 pub fn foreground_exe() -> Option<String> {
     #[cfg(windows)]
     return windows::apps::foreground_exe();
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    return macos::apps::foreground_exe();
+    #[cfg(not(any(windows, target_os = "macos")))]
     None
 }
 
@@ -44,24 +66,31 @@ pub fn foreground_exe() -> Option<String> {
 pub fn running_exes() -> Vec<String> {
     #[cfg(windows)]
     return windows::apps::running_exes();
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    return macos::apps::running_exes();
+    #[cfg(not(any(windows, target_os = "macos")))]
     Vec::new()
 }
 
-/// Visible windows as (title, exe path).
+/// Visible windows as (title, exe path); on a Mac, open apps as (name, app path).
 pub fn windowed_apps() -> Vec<(String, String)> {
     #[cfg(windows)]
     return windows::apps::windowed_apps();
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    return macos::apps::windowed_apps();
+    #[cfg(not(any(windows, target_os = "macos")))]
     Vec::new()
 }
 
 /// Closing the window titled `title` hides it to a tray icon whose menu has Open and
-/// Exit. False until the window exists.
+/// Exit. False until the window exists. On a Mac this adds the menu bar item, and the app
+/// calls [`hide_app`] when its window is closed.
 pub fn tray_on_close(title: &str) -> bool {
     #[cfg(windows)]
     return windows::apps::tray_on_close(title);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    return macos::apps::add_menu_bar_item(title);
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = title;
         true
@@ -73,7 +102,12 @@ pub fn tray_on_close(title: &str) -> bool {
 pub fn single_instance(title: &str) -> bool {
     #[cfg(windows)]
     return windows::apps::single_instance(title);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let _ = title;
+        macos::apps::single_instance()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = title;
         true
@@ -84,7 +118,9 @@ pub fn single_instance(title: &str) -> bool {
 pub fn layout_label(vk: u16) -> Option<String> {
     #[cfg(windows)]
     return windows::apps::layout_label(vk);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    return macos::keyboard::layout_label(vk);
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = vk;
         None
@@ -95,7 +131,9 @@ pub fn layout_label(vk: u16) -> Option<String> {
 pub fn vk_for_scancode(sc: u16) -> Option<u16> {
     #[cfg(windows)]
     return windows::apps::vk_for_scancode(sc);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    return macos::keyboard::vk_for_scancode(sc);
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = sc;
         None
@@ -105,7 +143,9 @@ pub fn vk_for_scancode(sc: u16) -> Option<u16> {
 pub fn cursor_pos() -> Option<(i32, i32)> {
     #[cfg(windows)]
     return windows::apps::cursor_pos();
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    return macos::apps::cursor_pos();
+    #[cfg(not(any(windows, target_os = "macos")))]
     None
 }
 
@@ -113,7 +153,9 @@ pub fn cursor_pos() -> Option<(i32, i32)> {
 pub fn local_time() -> String {
     #[cfg(windows)]
     return windows::apps::local_time();
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    return macos::apps::local_time();
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         format!("{:02}:{:02}:{:02}", s / 3600 % 24, s / 60 % 60, s % 60)
@@ -124,7 +166,9 @@ pub fn local_time() -> String {
 pub fn is_running(exe_name: &str) -> bool {
     #[cfg(windows)]
     return windows::apps::is_running(exe_name);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    return macos::apps::is_running(exe_name);
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = exe_name;
         false
@@ -132,4 +176,58 @@ pub fn is_running(exe_name: &str) -> bool {
 }
 
 /// File-name extensions that count as programs when browsing.
-pub const PROGRAM_EXTENSIONS: &[&str] = if cfg!(windows) { &["exe"] } else { &[] };
+pub const PROGRAM_EXTENSIONS: &[&str] = if cfg!(windows) {
+    &["exe"]
+} else if cfg!(target_os = "macos") {
+    &["app"]
+} else {
+    &[]
+};
+
+/// Start-up work, called on the main thread before the window opens. With
+/// `ask_permission`, macOS may ask the user to let the app send keys.
+pub fn init(ask_permission: bool) {
+    #[cfg(target_os = "macos")]
+    macos::apps::init(ask_permission);
+    #[cfg(not(target_os = "macos"))]
+    let _ = ask_permission;
+}
+
+/// Whether the system lets this app send keys and clicks (macOS asks the user).
+pub fn output_allowed() -> bool {
+    #[cfg(target_os = "macos")]
+    return macos::access::output_allowed();
+    #[cfg(not(target_os = "macos"))]
+    true
+}
+
+/// Open the system settings page where the user allows this app to send keys.
+pub fn open_output_settings() {
+    #[cfg(target_os = "macos")]
+    macos::access::open_output_settings();
+}
+
+/// Hide the app but keep it running (macOS; Windows hides to the tray by itself).
+pub fn hide_app() {
+    #[cfg(target_os = "macos")]
+    macos::apps::hide_app();
+}
+
+/// Whether a path from [`foreground_exe`] is this app.
+pub fn is_self(path: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    return macos::apps::is_self(path);
+    #[cfg(not(target_os = "macos"))]
+    std::env::current_exe().is_ok_and(|p| p.to_string_lossy().to_lowercase() == path.to_lowercase())
+}
+
+/// Whether to offer a key in lists: Macs lack a few keys, and call others by other names.
+pub fn offers_key(vk: u16) -> bool {
+    #[cfg(target_os = "macos")]
+    return !matches!(vk, 0x2C | 0x91 | 0x13) && macos::keyboard::code(vk).is_some();
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = vk;
+        true
+    }
+}

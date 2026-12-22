@@ -46,8 +46,7 @@ pub struct ScriptHost {
     functions: Vec<String>,
 }
 
-/// Text shown in the UI as the script API reference.
-pub const API_HELP: &str = "\
+const API_HELP: &str = "\
 HOOKS (optional)
   fn on_key_down(key) { }
   fn on_key_up(key) { }
@@ -73,6 +72,15 @@ OTHER
   run(\"app.exe\", \"--args\")
   sleep(100)   is_down(\"G5\")   bank()   random(1, 6)
   log(\"text\")   set_var(\"n\", 1)   get_var(\"n\")";
+
+/// The API reference with example programs for this system.
+pub fn api_help() -> String {
+    if cfg!(target_os = "macos") {
+        API_HELP.replace("C:\\\\Games\\\\app.exe", "/Applications/Notes.app").replace("app.exe", "Notes")
+    } else {
+        API_HELP.to_string()
+    }
+}
 
 /// Check a script for syntax errors without running it.
 pub fn check(script: &str) -> Result<Vec<String>, String> {

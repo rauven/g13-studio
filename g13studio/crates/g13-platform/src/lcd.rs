@@ -66,13 +66,22 @@ fn text_width(font: &fontdue::Font, text: &str, px: f32) -> f32 {
     text.chars().map(|c| font.metrics(c, px).advance_width).sum()
 }
 
+/// Font files to try for the LCD, best first.
+fn font_files() -> Vec<String> {
+    if cfg!(target_os = "macos") {
+        let dir = "/System/Library/Fonts";
+        return vec![format!("{dir}/Supplemental/Arial Bold.ttf"), format!("{dir}/Supplemental/Arial.ttf"), format!("{dir}/Helvetica.ttc")];
+    }
+    let dir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
+    ["segoeuib.ttf", "arialbd.ttf", "segoeui.ttf", "arial.ttf"].iter().map(|f| format!("{dir}\\Fonts\\{f}")).collect()
+}
+
 /// A bold system font (Segoe UI or Arial); None if none is found.
 fn font() -> Option<&'static fontdue::Font> {
     static FONT: OnceLock<Option<fontdue::Font>> = OnceLock::new();
     FONT.get_or_init(|| {
-        let dir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
-        ["segoeuib.ttf", "arialbd.ttf", "segoeui.ttf", "arial.ttf"].iter().find_map(|f| {
-            let bytes = std::fs::read(format!("{dir}\\Fonts\\{f}")).ok()?;
+        font_files().iter().find_map(|f| {
+            let bytes = std::fs::read(f).ok()?;
             fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).ok()
         })
     })

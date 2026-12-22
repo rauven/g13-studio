@@ -74,23 +74,52 @@ impl Pal {
     }
 }
 
-/// Segoe UI (regular and semibold) from Windows, with egui's fonts as fallback for
+/// Segoe UI (regular and semibold) from Windows, or Helvetica Neue from macOS, with egui's fonts as fallback for
 /// symbols. Without them egui's built-in font is used.
 pub fn install_fonts(ctx: &egui::Context) {
-    let dir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
-    let load = |f: &str| std::fs::read(format!("{dir}\\Fonts\\{f}")).ok();
+    let (regular, bold) = system_fonts();
     let mut fonts = egui::FontDefinitions::default();
-    if let Some(regular) = load("segoeui.ttf") {
-        fonts.font_data.insert("segoe".into(), std::sync::Arc::new(egui::FontData::from_owned(regular)));
-        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "segoe".into());
+    if let Some(regular) = regular {
+        fonts.font_data.insert("system".into(), std::sync::Arc::new(regular));
+        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "system".into());
     }
     let mut semi = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    if let Some(bold) = load("seguisb.ttf") {
-        fonts.font_data.insert("segoe-semibold".into(), std::sync::Arc::new(egui::FontData::from_owned(bold)));
-        semi.insert(0, "segoe-semibold".into());
+    if let Some(bold) = bold {
+        fonts.font_data.insert("system-semibold".into(), std::sync::Arc::new(bold));
+        semi.insert(0, "system-semibold".into());
     }
     fonts.families.insert(FontFamily::Name("semibold".into()), semi);
     ctx.set_fonts(fonts);
+}
+
+/// The system's regular and semibold fonts, if found.
+#[cfg(not(target_os = "macos"))]
+fn system_fonts() -> (Option<egui::FontData>, Option<egui::FontData>) {
+    let dir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
+    let load = |f: &str| std::fs::read(format!("{dir}\\Fonts\\{f}")).ok().map(egui::FontData::from_owned);
+    (load("segoeui.ttf"), load("seguisb.ttf"))
+}
+
+/// The system's regular and medium/bold fonts, if found. Helvetica Neue keeps all its
+/// styles in one file, in no documented order, so look for the right ones.
+#[cfg(target_os = "macos")]
+fn system_fonts() -> (Option<egui::FontData>, Option<egui::FontData>) {
+    use ttf_parser::{Face, Weight, Width};
+    let dir = "/System/Library/Fonts";
+    let arial = |f: &str| std::fs::read(format!("{dir}/Supplemental/{f}")).ok().map(egui::FontData::from_owned);
+    let neue = std::fs::read(format!("{dir}/HelveticaNeue.ttc")).ok();
+    let style = |weights: &[Weight]| {
+        let bytes = neue.as_ref()?;
+        let faces = ttf_parser::fonts_in_collection(bytes).unwrap_or(1);
+        let index = weights.iter().find_map(|w| (0..faces).find(|i| {
+            Face::parse(bytes, *i).is_ok_and(|f| f.weight() == *w && f.width() == Width::Normal && !f.is_italic())
+        }))?;
+        let mut data = egui::FontData::from_owned(bytes.clone());
+        data.index = index;
+        Some(data)
+    };
+    (style(&[Weight::Normal]).or_else(|| arial("Arial.ttf")),
+     style(&[Weight::Medium, Weight::SemiBold, Weight::Bold]).or_else(|| arial("Arial Bold.ttf")))
 }
 
 /// The semibold font at `size`.

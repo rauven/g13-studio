@@ -99,6 +99,18 @@ pub fn read_memory(dev: &HidDevice) -> Result<Vec<u8>, String> {
     memory::image_from_pages(&pages).ok_or_else(|| "Memory read incomplete".to_string())
 }
 
+/// macOS can refuse access to a plugged-in G13: say so, once, instead of only showing
+/// "Not connected".
+fn explain_open_error(api: &HidApi, error: &str, explained: &mut bool, on_event: &impl Fn(DeviceEvent)) {
+    #[cfg(target_os = "macos")]
+    if !*explained && api.device_list().any(|d| d.vendor_id() == VID && d.product_id() == PID) {
+        *explained = true;
+        on_event(DeviceEvent::Error(crate::macos::access::explain_open_error(error)));
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (api, error, explained, on_event);
+}
+
 fn device_thread(rx: Receiver<DeviceCommand>, on_event: impl Fn(DeviceEvent)) {
     let api = match HidApi::new() {
         Ok(a) => a,
@@ -110,6 +122,7 @@ fn device_thread(rx: Receiver<DeviceCommand>, on_event: impl Fn(DeviceEvent)) {
     let mut api = api;
     let mut bank_state: Option<([u8; 3], usize, String)> = None;
     let mut last_try = Instant::now() - Duration::from_secs(10);
+    let mut explained = false;
 
     'outer: loop {
         // Not connected: handle commands, retry opening every 2 s.
@@ -125,11 +138,13 @@ fn device_thread(rx: Receiver<DeviceCommand>, on_event: impl Fn(DeviceEvent)) {
             if last_try.elapsed() >= Duration::from_secs(2) {
                 last_try = Instant::now();
                 let _ = api.refresh_devices();
-                if let Ok(d) = api.open(VID, PID) {
-                    break d;
+                match api.open(VID, PID) {
+                    Ok(d) => break d,
+                    Err(e) => explain_open_error(&api, &e.to_string(), &mut explained, &on_event),
                 }
             }
         };
+        explained = false;
         on_event(DeviceEvent::Connected(true));
         if let Some((c, b, t)) = &bank_state {
             let _ = apply_bank(&dev, *c, *b, t);

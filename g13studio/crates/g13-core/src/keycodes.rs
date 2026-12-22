@@ -5,12 +5,12 @@
 pub const KEYS: &[(&str, u16, &[&str])] = &[
     ("Ctrl", 0x11, &["CONTROL", "LCTRL", "LCONTROL", "CTRL_L"]),
     ("Shift", 0x10, &["LSHIFT", "SHIFT_L"]),
-    ("Alt", 0x12, &["LALT", "MENU", "LMENU", "ALT_L"]),
-    ("Win", 0x5B, &["LWIN", "WINDOWS", "SUPER", "META", "CMD"]),
+    ("Alt", 0x12, &["LALT", "MENU", "LMENU", "ALT_L", "OPTION", "OPT"]),
+    ("Win", 0x5B, &["LWIN", "WINDOWS", "SUPER", "META", "CMD", "COMMAND"]),
     ("Right Ctrl", 0xA3, &["RCTRL", "RCONTROL", "CTRL_R"]),
     ("Right Shift", 0xA1, &["RSHIFT", "SHIFT_R"]),
-    ("Right Alt", 0xA5, &["RALT", "ALTGR", "RMENU", "ALT_R"]),
-    ("Right Win", 0x5C, &["RWIN"]),
+    ("Right Alt", 0xA5, &["RALT", "ALTGR", "RMENU", "ALT_R", "ROPTION"]),
+    ("Right Win", 0x5C, &["RWIN", "RCMD"]),
     ("A", 0x41, &[]), ("B", 0x42, &[]), ("C", 0x43, &[]), ("D", 0x44, &[]),
     ("E", 0x45, &[]), ("F", 0x46, &[]), ("G", 0x47, &[]), ("H", 0x48, &[]),
     ("I", 0x49, &[]), ("J", 0x4A, &[]), ("K", 0x4B, &[]), ("L", 0x4C, &[]),
@@ -114,10 +114,32 @@ pub fn set_layout_labels(f: fn(u16) -> Option<String>) {
     let _ = LAYOUT_LABEL.set(f);
 }
 
+/// What a Mac keyboard calls a key, where that differs from a PC keyboard.
+fn mac_name(vk: u16) -> Option<&'static str> {
+    Some(match vk {
+        0x5B => "Cmd",
+        0x5C => "Right Cmd",
+        0x12 => "Option",
+        0xA5 => "Right Option",
+        0x0D => "Return",
+        0x08 => "Delete",
+        0x2E => "Forward Delete",
+        0x2D => "Help",
+        0x90 => "Clear",
+        _ => return None,
+    })
+}
+
 /// A key name as the user should read it: punctuation keys show the character
 /// their keyboard layout prints (Ç on a Spanish keyboard, not "; (OEM 1)").
-/// Stored names stay layout-independent.
+/// On a Mac, keys go by their Mac names. Stored names stay the same everywhere, so
+/// profiles can move between computers.
 pub fn display_key(name: &str) -> String {
+    if cfg!(target_os = "macos") {
+        if let Some(n) = vk_from_name(name).and_then(mac_name) {
+            return n.to_string();
+        }
+    }
     vk_from_name(name)
         .filter(|vk| is_layout_key(*vk))
         .and_then(|vk| LAYOUT_LABEL.get().and_then(|f| f(vk)))
@@ -140,6 +162,10 @@ mod tests {
         assert_eq!(vk_from_name("page up"), Some(0x21));
         assert_eq!(canonical_name("return"), Some("Enter"));
         assert_eq!(vk_from_name("nope"), None);
+        assert_eq!(canonical_name("Cmd"), Some("Win"));
+        assert_eq!(canonical_name("option"), Some("Alt"));
+        // Every Mac-named key exists in the table.
+        assert_eq!(KEYS.iter().filter(|k| mac_name(k.1).is_some()).count(), 9);
         // No duplicate codes in the table.
         let mut v: Vec<u16> = KEYS.iter().map(|k| k.1).collect();
         v.sort();

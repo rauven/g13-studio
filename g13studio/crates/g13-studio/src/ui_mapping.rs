@@ -105,10 +105,35 @@ fn recorded_key_name(key: egui::Key, physical: Option<egui::Key>) -> Option<&'st
 fn take_key_events(ctx: &egui::Context) -> Vec<egui::Event> {
     ctx.input_mut(|i| {
         let (keys, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut i.events).into_iter()
-            .partition(|e| matches!(e, egui::Event::Key { .. } | egui::Event::Text(_)));
+            .partition(|e| matches!(e, egui::Event::Key { .. } | egui::Event::Text(_))
+                || cfg!(target_os = "macos") && matches!(e, egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)));
         i.events = rest;
-        keys
+        // On a Mac, egui turns Cmd+C, X and V into these instead of key presses.
+        let mods = i.modifiers;
+        keys.into_iter().map(|e| {
+            let key = match e {
+                egui::Event::Copy => egui::Key::C,
+                egui::Event::Cut => egui::Key::X,
+                egui::Event::Paste(_) => egui::Key::V,
+                e => return e,
+            };
+            egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: mods }
+        }).collect()
     })
+}
+
+/// Whether holding the key makes a shortcut (Win is Cmd on a Mac).
+fn any_modifier(m: egui::Modifiers) -> bool {
+    m.ctrl || m.shift || m.alt || m.mac_cmd
+}
+
+/// Whether the recorded steps leave `key` down.
+fn is_down(steps: &[MacroStep], key: &str) -> bool {
+    steps.iter().rev().find_map(|s| match &s.op {
+        StepOp::KeyDown { key: k } if k == key => Some(true),
+        StepOp::KeyUp { key: k } if k == key => Some(false),
+        _ => None,
+    }) == Some(true)
 }
 
 fn modifier_names(m: egui::Modifiers) -> Vec<&'static str> {
@@ -116,6 +141,7 @@ fn modifier_names(m: egui::Modifiers) -> Vec<&'static str> {
     if m.ctrl { v.push("Ctrl"); }
     if m.shift { v.push("Shift"); }
     if m.alt { v.push("Alt"); }
+    if m.mac_cmd { v.push("Win"); }
     v
 }
 
@@ -123,7 +149,7 @@ fn modifier_names(m: egui::Modifiers) -> Vec<&'static str> {
 pub fn key_picker(ui: &mut egui::Ui, id: impl std::hash::Hash, key: &mut String, width: f32) {
     let shown = if key.is_empty() { "Add key".to_string() } else { display_key(key) };
     egui::ComboBox::from_id_salt(id).selected_text(shown).width(width).height(320.0).show_ui(ui, |ui| {
-        for (name, _, _) in KEYS {
+        for (name, _, _) in KEYS.iter().filter(|k| g13_platform::offers_key(k.1)) {
             let shown = display_key(name);
             ui.selectable_value(key, name.to_string(), shown);
         }
@@ -165,6 +191,13 @@ fn pos_editor(ui: &mut egui::Ui, id: &str, p: &mut MousePos) {
 }
 
 fn browse_program() -> Option<String> {
+    if cfg!(target_os = "macos") {
+        return rfd::FileDialog::new()
+            .set_title("Choose a program")
+            .set_directory("/Applications")
+            .pick_file()
+            .map(|p| p.to_string_lossy().into_owned());
+    }
     rfd::FileDialog::new()
         .set_title("Choose a program")
         .add_filter("Programs", &["exe", "bat", "cmd", "lnk"])
@@ -381,9 +414,9 @@ fn keys_editor(ui: &mut egui::Ui, keys: &mut Vec<String>, st: &mut EditorState) 
         }
         // Only modifiers: record them once they're all released.
         if st.recording_keys {
-            if mods.ctrl || mods.shift || mods.alt {
+            if any_modifier(mods) {
                 st.held_mods = st.held_mods | mods;
-            } else if st.held_mods.ctrl || st.held_mods.shift || st.held_mods.alt {
+            } else if any_modifier(st.held_mods) {
                 *keys = modifier_names(st.held_mods).into_iter().map(String::from).collect();
                 st.recording_keys = false;
                 st.held_mods = egui::Modifiers::NONE;
@@ -550,7 +583,8 @@ fn macro_editor(ui: &mut egui::Ui, steps: &mut Vec<MacroStep>, st: &mut EditorSt
             *last = now;
             steps.push(MacroStep { op, delay_ms: 0 });
         };
-        for (name, before, after) in [("Ctrl", prev_mods.ctrl, mods.ctrl), ("Shift", prev_mods.shift, mods.shift), ("Alt", prev_mods.alt, mods.alt)] {
+        for (name, before, after) in [("Ctrl", prev_mods.ctrl, mods.ctrl), ("Shift", prev_mods.shift, mods.shift), ("Alt", prev_mods.alt, mods.alt),
+                                      ("Win", prev_mods.mac_cmd, mods.mac_cmd)] {
             if before != after {
                 let key = name.to_string();
                 push(steps, if after { StepOp::KeyDown { key } } else { StepOp::KeyUp { key } }, last);
@@ -561,6 +595,9 @@ fn macro_editor(ui: &mut egui::Ui, steps: &mut Vec<MacroStep>, st: &mut EditorSt
             if let egui::Event::Key { key, physical_key, pressed, repeat: false, .. } = ev {
                 if let Some(name) = recorded_key_name(key, physical_key) {
                     let key = name.to_string();
+                    if pressed && is_down(steps, &key) {
+                        continue; // Cmd+C and such repeat while held
+                    }
                     push(steps, if pressed { StepOp::KeyDown { key } } else { StepOp::KeyUp { key } }, last);
                 }
             }

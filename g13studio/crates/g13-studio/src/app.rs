@@ -18,6 +18,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
+/// Some wording differs on a Mac.
+const MAC: bool = cfg!(target_os = "macos");
+
 /// Tabs of the side panel.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ProfileTab {
@@ -417,9 +420,9 @@ impl StudioApp {
     // ----------------------------------------------------------- status bar
     fn status_bar(&mut self, ctx: &egui::Context) {
         let pal = Pal::of_ctx(ctx);
-        let (connected, active, reason, lcore, live_bank) = {
+        let (connected, active, reason, lcore, live_bank, output_allowed) = {
             let l = self.shared.live.lock().unwrap();
-            (l.connected, l.active, l.reason.clone(), l.lcore_running, l.bank)
+            (l.connected, l.active, l.reason.clone(), l.lcore_running, l.bank, l.output_allowed)
         };
         let frame = egui::Frame::new().fill(pal.surface()).inner_margin(egui::Margin::symmetric(14, 0));
         egui::TopBottomPanel::bottom("status").exact_height(30.0).frame(frame).show(ctx, |ui| {
@@ -442,6 +445,13 @@ impl StudioApp {
                     None => "No profile in use".into(),
                 };
                 ui.label(small(text, pal.muted()));
+                if !output_allowed {
+                    ui.add_space(14.0);
+                    ui.label(small("macOS is blocking keys and clicks from G13 Studio".into(), AMBER));
+                    if ui.small_button("Allow…").on_hover_text("Turn on G13 Studio under Privacy & Security > Accessibility").clicked() {
+                        g13_platform::open_output_settings();
+                    }
+                }
                 if lcore {
                     ui.add_space(14.0);
                     ui.label(small("Logitech Gaming Software is running and may also react to the keys".into(), AMBER));
@@ -858,9 +868,8 @@ impl StudioApp {
                     ui.add(theme::primary(ui, &format!("Switch to the game… {}", left.as_secs() + 1)));
                     if left.is_zero() {
                         self.pick_app_at = None;
-                        let me = std::env::current_exe().ok().map(|p| p.to_string_lossy().to_lowercase());
                         match g13_platform::foreground_exe() {
-                            Some(exe) if Some(exe.to_lowercase()) != me => add = Some(exe),
+                            Some(exe) if !g13_platform::is_self(&exe) => add = Some(exe),
                             _ => self.dialog = Dialog::Message("No program picked".into(),
                                 "G13 Studio was still in front. Click the button, then switch to your game within 3 seconds.".into()),
                         }
@@ -869,7 +878,7 @@ impl StudioApp {
                     }
                 }
                 None => {
-                    if ui.button("Pick window in front (3 s)").clicked() {
+                    if ui.button(if MAC { "Pick app in front (3 s)" } else { "Pick window in front (3 s)" }).clicked() {
                         self.pick_app_at = Some(Instant::now() + Duration::from_secs(3));
                     }
                 }
@@ -881,7 +890,7 @@ impl StudioApp {
         }
         ui.ctx().request_repaint_after(Duration::from_secs(2));
         ui.add_space(10.0);
-        theme::section(ui, "OPEN WINDOWS");
+        theme::section(ui, if MAC { "OPEN APPS" } else { "OPEN WINDOWS" });
         let pal = Pal::of(ui);
         let added: Vec<String> = self.profiles[idx].apps.iter().map(|r| r.exe.to_lowercase()).collect();
         for (title, exe) in &self.open_windows.0 {
@@ -948,7 +957,7 @@ impl StudioApp {
                 .hint_text("// Rhai script"));
         }
         egui::CollapsingHeader::new("Script reference").default_open(false).show(ui, |ui| {
-            ui.label(RichText::new(script::API_HELP).monospace().size(12.0));
+            ui.label(RichText::new(script::api_help()).monospace().size(12.0));
             theme::hint(ui, "on_key_down(key) and on_key_up(key) run for every G13 key. Language: rhai.rs/book");
         });
     }
@@ -998,7 +1007,7 @@ impl StudioApp {
             });
             ui.add_space(6.0);
             theme::section(ui, "APPEARANCE");
-            let modes = [(ThemeMode::System, "Match Windows"), (ThemeMode::Light, "Light"), (ThemeMode::Dark, "Dark")];
+            let modes = [(ThemeMode::System, if MAC { "Match macOS" } else { "Match Windows" }), (ThemeMode::Light, "Light"), (ThemeMode::Dark, "Dark")];
             if theme::segmented(ui, &mut self.settings.theme, &modes) {
                 ui.ctx().set_theme(theme::preference(self.settings.theme));
             }
@@ -1010,7 +1019,7 @@ impl StudioApp {
                 let short = if dir.chars().count() > 46 { format!("…{}", dir.chars().skip(dir.chars().count() - 45).collect::<String>()) } else { dir.clone() };
                 ui.label(RichText::new(short).size(12.5).color(Pal::of(ui).muted())).on_hover_text(dir);
                 if ui.small_button("Open folder").clicked() {
-                    let _ = std::process::Command::new("explorer").arg(self.store.dir()).spawn();
+                    let _ = std::process::Command::new(if MAC { "/usr/bin/open" } else { "explorer" }).arg(self.store.dir()).spawn();
                 }
             });
             ui.add_space(10.0);
@@ -1342,6 +1351,13 @@ impl eframe::App for StudioApp {
         static CLOSE_HOOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !CLOSE_HOOKED.load(std::sync::atomic::Ordering::Relaxed) && std::env::var_os("G13_STUDIO_SCREENSHOT").is_none() && g13_platform::tray_on_close("G13 Studio") {
             CLOSE_HOOKED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        // On a Mac, closing the window hides the app; Quit is in its menus. (On Windows the
+        // tray hook above catches the close button first.)
+        if MAC && self.screenshot.is_none() && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.editor.stop_recording();
+            g13_platform::hide_app();
         }
         // Pause output while recording so the G13 can't type into the recorder.
         let rec = self.editor.is_recording();

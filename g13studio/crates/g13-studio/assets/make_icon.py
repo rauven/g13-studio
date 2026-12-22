@@ -1,4 +1,4 @@
-"""Builds assets/g13studio.ico (and icon.png; a preview sheet if given a path) from the traced G13 in g13.png.
+"""Builds assets/g13studio.ico, g13studio.icns for the Mac app (and icon.png; a preview sheet if given a path) from the traced G13 in g13.png.
 
 A navy rounded tile holding the G13 in cyan with its LCD lit. Big sizes keep the
 key lines; 16-24 px use the plain silhouette so it stays readable in the tray.
@@ -84,12 +84,24 @@ def render(detail: bool) -> Image.Image:
     return img
 
 
+def save_icns(big, small):
+    """Mac icons leave a margin around the tile, so they match the others in the Dock."""
+    def mac(img, s):
+        inner = round(s * 0.84)
+        out = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+        out.paste(img.resize((inner, inner), Image.LANCZOS), ((s - inner) // 2,) * 2)
+        return out
+    frames = [mac(small if s <= 32 else big, s) for s in (1024, 512, 256, 128, 64, 32, 16)]
+    frames[0].save(HERE / "g13studio.icns", append_images=frames[1:])
+
+
 def main():
     big, small = render(True), render(False)
     sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
     frames = [(small if s <= 24 else big).resize((s, s), Image.LANCZOS) for s in sizes]
     frames[-1].save(HERE / "g13studio.ico", sizes=[(s, s) for s in sizes], append_images=frames[:-1])
     big.resize((256, 256), Image.LANCZOS).save(HERE / "icon.png")
+    save_icns(big, small)
     # Preview sheet on dark and light.
     sheet = Image.new("RGBA", (sum(sizes) + 10 * len(sizes) + 10, 2 * 266), (0, 0, 0, 0))
     ImageDraw.Draw(sheet).rectangle([0, 0, sheet.width, 266], fill=(32, 32, 32, 255))

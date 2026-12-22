@@ -1235,6 +1235,12 @@ dependencies = [
  "fontdue",
  "g13-core",
  "hidapi",
+ "libc",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
  "windows-sys 0.101.0",
 ]
 
@@ -1250,6 +1256,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "ttf-parser",
  "uuid",
  "winresource",
 ]
@@ -2028,6 +2035,7 @@ checksum = "d49e936b501e5c5bf01fda3a9452ff86dc3ea98ad5f283e1455153142d97518c"
 dependencies = [
  "bitflags 2.13.2",
  "block2 0.6.2",
+ "libc",
  "objc2 0.6.5",
  "objc2-core-foundation",
  "objc2-core-graphics",
