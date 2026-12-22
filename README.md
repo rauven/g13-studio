@@ -9,7 +9,13 @@ automatically with the game you're playing, from one small app.
 For Windows, written in Rust. The device and mapping code is kept apart from the
 Windows code, so other platforms can be added.
 
-## Run
+## Download
+
+Get [g13-studio.exe](https://github.com/rauven/g13-studio/releases/latest/download/g13-studio.exe)
+and run it; there's nothing to install. The exe isn't signed, so Windows may warn you
+the first time: choose **More info**, then **Run anyway**.
+
+## Build it yourself
 
 You need [Rust](https://rustup.rs) 1.89 or newer.
 
@@ -18,7 +24,11 @@ cd g13studio
 cargo run --release -p g13-studio
 ```
 
-The exe ends up in `g13studio\target\release\g13-studio.exe`. Profiles are saved as JSON in
+The exe ends up in `g13studio\target\release\g13-studio.exe`.
+
+## Using it
+
+Profiles are saved as JSON in
 `Documents\G13 Studio` (set `G13_STUDIO_DATA` to use another folder).
 
 Only one copy runs at a time. Closing the window hides it to the notification area
