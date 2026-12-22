@@ -4,6 +4,8 @@ A lightweight, open-source alternative to the aging Logitech Gaming Software for
 Logitech G13 gamepad. Remap every key, build macros, write scripts and switch profiles
 automatically with the game you're playing, from one small app.
 
+![G13 Studio with an example profile: every key on the G13 shows what it does](docs/screenshot.png)
+
 For Windows, written in Rust. The device and mapping code is kept apart from the
 Windows code, so other platforms can be added.
 
@@ -25,6 +27,24 @@ and choose Exit to quit.
 
 Quit Logitech Gaming Software (`LCore.exe`) while using G13 Studio, otherwise both
 may react to G-keys. The app shows a warning when it's running.
+
+## Examples
+
+The profile in the screenshots shows a few things you can put on a key:
+
+| Key | What it does |
+|---|---|
+| Stick | Moves with W, A, S and D; press it to sprint |
+| G15 **Combo** | A macro: taps 1, 2 and Shift+3 with a delay between each |
+| G16 **Auto click** | Clicks the left mouse button for as long as you hold the key, with slightly random timing |
+| G17 **Say hello** | Types "Hello everyone!" |
+| G19 **Push to talk** | Holds Ctrl+F13 while you hold the key. It's a linked preset: change the hotkey once and it changes in every profile that uses it |
+| G20 **Music** | Plays or pauses your music |
+| G22 **Open notes** | Starts Notepad |
+
+| Macro editor | Backlight and stick |
+|---|---|
+| ![Editing a macro step by step](docs/macro.png) | ![Choosing the backlight colour](docs/backlight.png) |
 
 ## What it does
 
