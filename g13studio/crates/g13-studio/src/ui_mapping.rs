@@ -282,13 +282,15 @@ fn action_details(ui: &mut egui::Ui, m: &mut Mapping, st: &mut EditorState) {
         }
         Action::Launch { path, args } => {
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(path).hint_text("Program, document or URL")
-                    .desired_width(ui.available_width() - 90.0));
-                if ui.button("Browse…").clicked() {
-                    if let Some(p) = browse_program() {
-                        *path = p;
+                // The button first, so the field gets exactly what's left.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Browse…").clicked() {
+                        if let Some(p) = browse_program() {
+                            *path = p;
+                        }
                     }
-                }
+                    ui.add(egui::TextEdit::singleline(path).hint_text("Program, document or URL").desired_width(f32::INFINITY));
+                });
             });
             ui.add(egui::TextEdit::singleline(args).hint_text("Arguments (optional)").desired_width(f32::INFINITY));
         }
@@ -603,5 +605,31 @@ fn macro_editor(ui: &mut egui::Ui, steps: &mut Vec<MacroStep>, st: &mut EditorSt
             }
         }
         ui.ctx().request_repaint_after(Duration::from_millis(50));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn program_editor_fits_the_side_panel() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let action = Action::Launch { path: String::new(), args: String::new() };
+        let mut slot = Some(Mapping { action, ..Default::default() });
+        let mut st = EditorState::default();
+        let mut widths = Vec::new();
+        for _ in 0..20 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                let r = egui::SidePanel::right("p").default_width(460.0).show(ctx, |ui| {
+                    ui.spacing_mut().button_padding.x = 12.0;
+                    egui::ScrollArea::vertical().auto_shrink([false, false])
+                        .show(ui, |ui| mapping_editor(ui, G13Key::G4, &mut slot, &mut st));
+                });
+                widths.push(r.response.rect.width());
+            });
+        }
+        assert!(widths.iter().all(|w| (w - widths[0]).abs() < 0.5), "{widths:?}");
     }
 }

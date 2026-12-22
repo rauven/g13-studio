@@ -243,6 +243,14 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
+/// Fill the rest of `ui` without letting content that is too wide resize it: a side
+/// panel remembers its content's width, so it would grow a little every frame.
+pub fn keep_size(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let rect = ui.available_rect_before_wrap();
+    add(&mut ui.new_child(egui::UiBuilder::new().max_rect(rect)));
+    ui.advance_cursor_after_rect(rect);
+}
+
 /// A small caption above a group of controls.
 pub fn section(ui: &mut Ui, text: &str) {
     let c = Pal::of(ui).muted();
@@ -439,4 +447,24 @@ pub fn small_icon_button(ui: &mut Ui, icon: Icon, tip: &str) -> Response {
     let color = if resp.hovered() { pal.text() } else { pal.muted() };
     paint_icon(ui.painter(), icon, rect.center(), 11.0, color);
     resp.on_hover_text(tip)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wide_content_does_not_grow_a_panel() {
+        let ctx = egui::Context::default();
+        let mut widths = Vec::new();
+        for _ in 0..5 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                let r = egui::SidePanel::right("p").default_width(460.0).show(ctx, |ui| keep_size(ui, |ui| {
+                    ui.allocate_space(vec2(ui.available_width() + 50.0, 10.0));
+                }));
+                widths.push(r.response.rect.width());
+            });
+        }
+        assert!(widths.iter().all(|w| (w - widths[0]).abs() < 0.5), "{widths:?}");
+    }
 }

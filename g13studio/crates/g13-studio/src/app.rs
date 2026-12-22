@@ -539,10 +539,10 @@ impl StudioApp {
         };
         if on_side {
             egui::SidePanel::right("panel-side").resizable(true).default_width(side_w).min_width(380.0)
-                .max_width(avail.width() * 0.6).frame(frame).show(ctx, body);
+                .max_width(avail.width() * 0.6).frame(frame).show(ctx, |ui| theme::keep_size(ui, body));
         } else {
             egui::TopBottomPanel::bottom("panel-bottom").resizable(true).default_height(bottom_h)
-                .min_height(220.0).max_height(avail.height() * 0.7).frame(frame).show(ctx, body);
+                .min_height(220.0).max_height(avail.height() * 0.7).frame(frame).show(ctx, |ui| theme::keep_size(ui, body));
         }
         let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !self.editor.is_recording()
             && !self.settings_window && matches!(self.dialog, Dialog::None) && !ctx.wants_keyboard_input();
@@ -833,9 +833,11 @@ impl StudioApp {
                 theme::card(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
+                            // Room for the picker and the remove button.
+                            ui.set_max_width(ui.available_width() - 210.0);
                             ui.spacing_mut().item_spacing.y = 2.0;
-                            ui.label(RichText::new(rule.file_name()).strong());
-                            ui.label(RichText::new(&rule.exe).size(12.0).color(pal.muted()));
+                            ui.add(egui::Label::new(RichText::new(rule.file_name()).strong()).truncate());
+                            ui.add(egui::Label::new(RichText::new(&rule.exe).size(12.0).color(pal.muted())).truncate());
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if theme::icon_button(ui, Icon::Close, "Remove").clicked() {
@@ -899,11 +901,12 @@ impl StudioApp {
             let short: String = if title.chars().count() > 60 { format!("{}…", title.chars().take(59).collect::<String>()) } else { title.clone() };
             let text = RichText::new(short).color(if is_added { pal.faint() } else { pal.text() });
             let row = ui.horizontal(|ui| {
-                let r = ui.add_enabled(!is_added, egui::Button::selectable(false, text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new(if is_added { format!("{name} (added)") } else { name.to_string() }).size(12.0).color(pal.muted()));
-                });
-                r
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add_enabled(!is_added, egui::Button::selectable(false, text).truncate())
+                    }).inner
+                }).inner
             }).inner;
             if row.clicked() {
                 add = Some(exe.clone());
