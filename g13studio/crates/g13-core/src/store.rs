@@ -37,7 +37,10 @@ impl Store {
                 match fs::read_to_string(&path).map_err(|e| e.to_string())
                     .and_then(|s| serde_json::from_str::<Profile>(&s).map_err(|e| e.to_string()))
                 {
-                    Ok(p) => out.push(p),
+                    Ok(mut p) => {
+                        p.upgrade();
+                        out.push(p);
+                    }
                     Err(err) => errors.push(format!("{}: {err}", path.display())),
                 }
             }

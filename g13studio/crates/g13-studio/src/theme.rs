@@ -162,8 +162,8 @@ pub fn apply(ctx: &egui::Context, mode: ThemeMode) {
             ]
             .into();
             style.spacing.item_spacing = vec2(8.0, 8.0);
-            style.spacing.button_padding = vec2(12.0, 5.0);
-            style.spacing.interact_size.y = 30.0;
+            style.spacing.button_padding = vec2(12.0, 5.0 + TOUCH / 2.0);
+            style.spacing.interact_size.y = 30.0 + TOUCH;
             style.spacing.combo_width = 160.0;
             style.spacing.window_margin = egui::Margin::same(18);
             style.spacing.menu_margin = egui::Margin::same(6);
@@ -257,6 +257,9 @@ pub fn section(ui: &mut Ui, text: &str) {
     ui.label(caps(text, 11.5, c));
 }
 
+/// Extra height of things to press, for fingers.
+pub const TOUCH: f32 = if cfg!(target_os = "android") { 10.0 } else { 0.0 };
+
 /// Underlined uppercase tabs across the full width, like browser-less app tabs.
 /// Returns true when the value changed.
 pub fn tabs<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> bool {
@@ -294,7 +297,7 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     let pal = Pal::of(ui);
     let g = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(14.0), pal.text());
     let sw = vec2(36.0, 20.0);
-    let (rect, mut resp) = ui.allocate_exact_size(vec2(sw.x + 8.0 + g.size().x, 24.0), Sense::click());
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(sw.x + 8.0 + g.size().x, 24.0 + TOUCH), Sense::click());
     if resp.clicked() {
         *on = !*on;
         resp.mark_changed();
@@ -339,7 +342,7 @@ pub fn segmented<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[(T
     let pal = Pal::of(ui);
     let font = FontId::proportional(13.0);
     let pad_x = 12.0;
-    let h = 28.0;
+    let h = 28.0 + TOUCH;
     let galleys: Vec<_> = options.iter()
         .map(|(_, l)| ui.painter().layout_no_wrap(l.to_string(), font.clone(), pal.text()))
         .collect();
@@ -375,7 +378,7 @@ pub fn choice_grid<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[
     let font = FontId::proportional(13.0);
     let cols = cols.clamp(1, options.len().max(1));
     let rows = options.len().div_ceil(cols);
-    let h = 28.0;
+    let h = 28.0 + TOUCH;
     // Leave room for a scroll bar on the right.
     let w = ui.available_width() - 10.0;
     let (rect, _) = ui.allocate_exact_size(vec2(w, h * rows as f32), Sense::hover());

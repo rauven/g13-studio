@@ -65,6 +65,7 @@ impl Sink for AndroidSink {
             Output::CharDown(c) => character(*c, true),
             Output::CharUp(c) => character(*c, false),
             Output::MouseMove(_) => Err("Moving the pointer to a position doesn't work on Android".into()),
+            Output::MouseMoveBy(dx, dy) => send(Device::Mouse, &[(EV_REL, 0, *dx), (EV_REL, 1, *dy)]),
             Output::MouseDown(b) => button(*b, true),
             Output::MouseUp(b) => button(*b, false),
             Output::Wheel(n) => send(Device::Mouse, &[(EV_REL, REL_WHEEL, *n)]),
@@ -75,6 +76,7 @@ impl Sink for AndroidSink {
             }
             Output::PadDown(i) => self.pad(|p| p.1.set(*i, true)),
             Output::PadUp(i) => self.pad(|p| p.1.set(*i, false)),
+            Output::PadStick { right, x, y } => self.pad(|p| p.1.set_stick(*right, *x, *y)),
             Output::Launch { path, .. } => bridge::launch(path.trim()),
             Output::Script { .. } | Output::Nop => Ok(()),
         }

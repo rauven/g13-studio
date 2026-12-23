@@ -19,14 +19,16 @@ pub enum G13Key {
     /// Pressing the stick in.
     StickPress,
     StickUp, StickDown, StickLeft, StickRight,
+    /// The diagonals, when the stick has eight sections.
+    StickUpLeft, StickUpRight, StickDownLeft, StickDownRight,
 }
 
 use G13Key::*;
 
-pub const ALL_KEYS: [G13Key; 38] = [
+pub const ALL_KEYS: [G13Key; 42] = [
     G1, G2, G3, G4, G5, G6, G7, G8, G9, G10, G11, G12, G13, G14, G15, G16, G17, G18, G19, G20,
     G21, G22, BD, L1, L2, L3, L4, M1, M2, M3, MR, ThumbLeft, ThumbDown, StickPress, StickUp,
-    StickDown, StickLeft, StickRight,
+    StickDown, StickLeft, StickRight, StickUpLeft, StickUpRight, StickDownLeft, StickDownRight,
 ];
 
 impl G13Key {
@@ -41,6 +43,8 @@ impl G13Key {
             ThumbLeft => "Thumb left", ThumbDown => "Thumb down", StickPress => "Stick press",
             StickUp => "Stick up", StickDown => "Stick down",
             StickLeft => "Stick left", StickRight => "Stick right",
+            StickUpLeft => "Stick up left", StickUpRight => "Stick up right",
+            StickDownLeft => "Stick down left", StickDownRight => "Stick down right",
         }
     }
 
@@ -50,6 +54,8 @@ impl G13Key {
             ThumbLeft => "THUMB_LEFT", ThumbDown => "THUMB_DOWN", StickPress => "STICK_PRESS",
             StickUp => "STICK_UP", StickDown => "STICK_DOWN", StickLeft => "STICK_LEFT",
             StickRight => "STICK_RIGHT",
+            StickUpLeft => "STICK_UP_LEFT", StickUpRight => "STICK_UP_RIGHT",
+            StickDownLeft => "STICK_DOWN_LEFT", StickDownRight => "STICK_DOWN_RIGHT",
             k => k.name(),
         }
     }
@@ -70,7 +76,18 @@ impl G13Key {
     }
 
     pub fn is_stick_direction(self) -> bool {
-        matches!(self, StickUp | StickDown | StickLeft | StickRight)
+        matches!(self, StickUp | StickDown | StickLeft | StickRight) || self.neighbours().is_some()
+    }
+
+    /// For a stick diagonal, the two directions beside it.
+    pub fn neighbours(self) -> Option<[G13Key; 2]> {
+        Some(match self {
+            StickUpLeft => [StickUp, StickLeft],
+            StickUpRight => [StickUp, StickRight],
+            StickDownLeft => [StickDown, StickLeft],
+            StickDownRight => [StickDown, StickRight],
+            _ => return None,
+        })
     }
 }
 
@@ -116,14 +133,26 @@ pub fn decode_report(data: &[u8]) -> Option<InputState> {
     Some(InputState { buttons, stick_x: data[1], stick_y: data[2], raw_bits: bits })
 }
 
-/// Turns stick X/Y into four direction "keys" with a round deadzone and hysteresis.
-/// Outside the deadzone circle the stick counts in eight directions (diagonals press two).
+/// How far the stick is pushed: x and y from -1 to 1 (right and up positive), 0 inside the
+/// deadzone and rising smoothly from its edge.
+pub fn deflection(x: u8, y: u8, center: (u8, u8), deadzone: u8) -> (f32, f32) {
+    // Real sticks don't quite reach the end of their range.
+    const FULL: f32 = 105.0;
+    let (dx, dy) = (x as f32 - center.0 as f32, center.1 as f32 - y as f32);
+    let (dist, dead) = (dx.hypot(dy), deadzone as f32);
+    if dist <= dead {
+        return (0.0, 0.0);
+    }
+    let push = ((dist - dead) / (FULL - dead).max(1.0)).min(1.0);
+    (dx / dist * push, dy / dist * push)
+}
+
+/// The stick in button mode: one button at a time, the one nearest the stick, outside a
+/// round deadzone.
 #[derive(Clone, Debug, Default)]
 pub struct StickTracker {
     center: Option<(i32, i32)>,
-    outside: bool,
-    /// Button mode: the one direction currently on.
-    single: Option<G13Key>,
+    pressed: Option<G13Key>,
 }
 
 impl StickTracker {
@@ -136,40 +165,29 @@ impl StickTracker {
         self.center.map(|(x, y)| (x as u8, y as u8))
     }
 
-    /// Returns the set of active directions for this sample. With `one_dir`, at most
-    /// one: the direction nearest the stick, which only hands over to a neighbour
-    /// once that one is clearly nearer (so the corners don't flicker).
-    pub fn update(&mut self, x: u8, y: u8, deadzone: u8, one_dir: bool) -> Vec<G13Key> {
+    /// The button this sample presses, of four, or with `eight` also the diagonals. It only
+    /// changes once another is clearly nearer, so the edges between them don't flicker.
+    pub fn update(&mut self, x: u8, y: u8, deadzone: u8, eight: bool) -> Option<G13Key> {
+        // Clockwise from up, 45° apart.
+        const AROUND: [G13Key; 8] = [StickUp, StickUpRight, StickRight, StickDownRight, StickDown, StickDownLeft, StickLeft, StickUpLeft];
+        const MARGIN: f32 = 6.0;
         let (cx, cy) = *self.center.get_or_insert((x as i32, y as i32));
-        let (dx, dy) = (x as i32 - cx, y as i32 - cy);
-        let dist = ((dx * dx + dy * dy) as f32).sqrt();
+        let (dx, dy) = ((x as i32 - cx) as f32, (y as i32 - cy) as f32);
         let press = deadzone as f32;
-        if self.outside {
-            self.outside = dist >= press * 0.75;
-        } else {
-            self.outside = dist > press;
+        let edge = if self.pressed.is_some() { press * 0.75 } else { press };
+        if dx.hypot(dy) <= edge {
+            self.pressed = None;
+            return None;
         }
-        if !self.outside {
-            self.single = None;
-            return Vec::new();
+        let angle = dx.atan2(-dy).to_degrees();
+        let step = if eight { 45.0 } else { 90.0 };
+        let old = self.pressed.and_then(|k| AROUND.iter().position(|a| *a == k)).filter(|i| eight || i % 2 == 0);
+        let away = old.map(|i| ((angle - i as f32 * 45.0 + 180.0).rem_euclid(360.0) - 180.0).abs());
+        if away.is_none_or(|a| a > step / 2.0 + MARGIN) {
+            let nearest = (angle / step).round() * step / 45.0;
+            self.pressed = Some(AROUND[(nearest as i32).rem_euclid(8) as usize]);
         }
-        let dirs = [(StickUp, -dy), (StickDown, dy), (StickLeft, -dx), (StickRight, dx)];
-        if one_dir {
-            let comp = |k: G13Key| dirs.iter().find(|(d, _)| *d == k).map_or(0, |(_, v)| *v) as f32;
-            let (best, best_v) = dirs.iter().map(|(k, v)| (*k, *v as f32)).fold((StickUp, f32::MIN), |a, b| if b.1 > a.1 { b } else { a });
-            let keep = self.single.filter(|k| comp(*k) > 0.0 && comp(*k) >= best_v * 0.8);
-            let k = keep.unwrap_or(best);
-            self.single = Some(k);
-            return vec![k];
-        }
-        self.single = None;
-        // A direction counts within 67.5° of its axis: 8 equal sectors.
-        let min = dist * 0.3827; // sin(22.5°)
-        dirs
-            .into_iter()
-            .filter(|(_, v)| *v as f32 > min)
-            .map(|(k, _)| k)
-            .collect()
+        self.pressed
     }
 }
 
@@ -190,35 +208,53 @@ mod tests {
     }
 
     #[test]
-    fn stick_button_mode() {
-        let mut t = StickTracker::default();
-        assert!(t.update(132, 141, 50, true).is_empty());
-        // A diagonal leaning right gives Right only.
-        assert_eq!(t.update(190, 100, 50, true), vec![StickRight]);
-        // Swinging past 45° up keeps Right until Up is clearly nearer.
-        assert_eq!(t.update(175, 95, 50, true), vec![StickRight]);
-        assert_eq!(t.update(160, 70, 50, true), vec![StickUp]);
-        // Back to centre and straight down.
-        assert!(t.update(132, 141, 50, true).is_empty());
-        assert_eq!(t.update(130, 220, 50, true), vec![StickDown]);
+    fn deflection_is_smooth_and_full_at_the_end() {
+        let c = (128, 128);
+        assert_eq!(deflection(130, 135, c, 12), (0.0, 0.0));
+        assert_eq!(deflection(255, 128, c, 12), (1.0, 0.0));
+        assert_eq!(deflection(128, 0, c, 12), (0.0, 1.0)); // up
+        let half = deflection(188, 128, c, 12).0;
+        assert!((0.4..0.6).contains(&half), "{half}");
+        assert!(deflection(141, 128, c, 12).0 < 0.05); // no jump at the deadzone's edge
+        let (x, y) = deflection(255, 255, c, 12);
+        assert!((x.hypot(y) - 1.0).abs() < 1e-3 && y < 0.0);
     }
 
     #[test]
-    fn stick_hysteresis() {
+    fn four_sections_press_the_nearest_of_four() {
         let mut t = StickTracker::default();
-        assert!(t.update(132, 141, 50, false).is_empty());
-        assert_eq!(t.update(200, 141, 50, false), vec![StickRight]);
-        assert_eq!(t.update(170, 141, 50, false), vec![StickRight]); // inside release band
-        assert!(t.update(150, 141, 50, false).is_empty());
-        assert_eq!(t.update(132, 60, 50, false), vec![StickUp]);
-        // Round deadzone: 40,40 off centre is 56 away, so it counts (a square one wouldn't), as a diagonal.
-        assert!(t.update(132, 141, 50, false).is_empty());
-        assert_eq!(t.update(172, 101, 50, false), vec![StickUp, StickRight]);
-        // 35,35 is 49.5 away: still inside.
-        t.update(132, 141, 50, false);
-        assert!(t.update(167, 176, 50, false).is_empty());
-        // Slightly off-axis still counts as one direction.
-        assert_eq!(t.update(200, 150, 50, false), vec![StickRight]);
+        assert_eq!(t.update(132, 141, 50, false), None);
+        // A diagonal leaning right gives Right only.
+        assert_eq!(t.update(190, 100, 50, false), Some(StickRight));
+        // Just past 45° keeps Right until Up is clearly nearer.
+        assert_eq!(t.update(175, 95, 50, false), Some(StickRight));
+        assert_eq!(t.update(160, 70, 50, false), Some(StickUp));
+        assert_eq!(t.update(132, 141, 50, false), None);
+        assert_eq!(t.update(130, 220, 50, false), Some(StickDown));
+        assert_eq!(t.update(40, 141, 50, false), Some(StickLeft));
+    }
+
+    #[test]
+    fn eight_sections_have_their_own_diagonals() {
+        let mut t = StickTracker::default();
+        t.update(128, 128, 50, true);
+        for (x, y, key) in [(128, 20, StickUp), (210, 46, StickUpRight), (230, 128, StickRight), (210, 210, StickDownRight),
+                            (128, 230, StickDown), (46, 210, StickDownLeft), (20, 128, StickLeft), (46, 46, StickUpLeft)] {
+            assert_eq!(t.update(x, y, 50, true), Some(key));
+        }
+        // Back to four: a held diagonal becomes a plain direction.
+        assert!(matches!(t.update(46, 46, 50, false), Some(StickUp | StickLeft)));
+    }
+
+    #[test]
+    fn stick_deadzone_is_round_and_releases_later() {
+        let mut t = StickTracker::default();
+        assert_eq!(t.update(132, 141, 50, false), None);
+        assert_eq!(t.update(200, 141, 50, false), Some(StickRight));
+        assert_eq!(t.update(172, 141, 50, false), Some(StickRight)); // inside the release band
+        assert_eq!(t.update(150, 141, 50, false), None);
+        assert_eq!(t.update(167, 176, 50, true), None); // 49.5 away
+        assert_eq!(t.update(172, 181, 50, true), Some(StickDownRight)); // 56 away
     }
 
     #[test]

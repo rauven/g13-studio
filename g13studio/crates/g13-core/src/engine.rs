@@ -21,6 +21,8 @@ pub enum Output {
     CharDown(char),
     CharUp(char),
     MouseMove(MousePos),
+    /// Move the pointer from where it is, in pixels; right and down positive.
+    MouseMoveBy(i32, i32),
     MouseDown(MouseButton),
     MouseUp(MouseButton),
     Wheel(i32),
@@ -28,6 +30,8 @@ pub enum Output {
     PadPlug(PadKind),
     PadDown(PadInput),
     PadUp(PadInput),
+    /// Move a gamepad stick, x and y from -1 to 1; right and up positive.
+    PadStick { right: bool, x: f32, y: f32 },
     Launch { path: String, args: String },
     /// Call a function in the profile script.
     Script { function: String, key: G13Key },
@@ -63,11 +67,13 @@ pub struct TrackedSink {
     inner: Arc<dyn Sink>,
     held: Mutex<Vec<Output>>,
     errors: Mutex<Vec<String>>,
+    /// The last error and when it was reported.
+    last_error: Mutex<Option<(String, Instant)>>,
 }
 
 impl TrackedSink {
     pub fn new(inner: Arc<dyn Sink>) -> Self {
-        TrackedSink { inner, held: Mutex::new(Vec::new()), errors: Mutex::new(Vec::new()) }
+        TrackedSink { inner, held: Mutex::new(Vec::new()), errors: Mutex::new(Vec::new()), last_error: Mutex::new(None) }
     }
 
     pub fn emit(&self, out: &Output) {
@@ -82,6 +88,12 @@ impl TrackedSink {
             }
         }
         if let Err(e) = self.inner.emit(out) {
+            // A moving stick sends a hundred outputs a second: don't repeat its error each time.
+            let mut last = self.last_error.lock().unwrap();
+            if last.as_ref().is_some_and(|(l, at)| *l == e && at.elapsed() < Duration::from_secs(2)) {
+                return;
+            }
+            *last = Some((e.clone(), Instant::now()));
             let mut errs = self.errors.lock().unwrap();
             if errs.len() < 50 {
                 errs.push(e);

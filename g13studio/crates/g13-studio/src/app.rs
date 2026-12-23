@@ -3,12 +3,12 @@
 
 use crate::hub::{self, LogKind, Shared};
 use crate::theme::{self, Icon, Pal, AMBER, RED};
-use crate::ui_mapping::{mapping_editor, EditorState};
+use crate::ui_mapping::{mapping_editor, stick_editor, EditorState};
 use crate::ui_picture::{picture, PictureInput};
 use eframe::egui::{self, RichText};
 use g13_core::keys::G13Key;
 use g13_core::memory;
-use g13_core::model::{Action, AppRule, AppWhen, Mapping, Preset, Profile, Settings, ThemeMode};
+use g13_core::model::{Action, AppRule, AppWhen, Mapping, Preset, Profile, Settings, StickMode, ThemeMode};
 use g13_core::runtime::Command;
 use g13_core::script;
 use g13_core::store::{ActiveReason, Store};
@@ -267,7 +267,7 @@ impl StudioApp {
         self.tab = ProfileTab::Keys;
         let Some(idx) = self.selected_idx() else { return };
         let p = &mut self.profiles[idx];
-        if k.bank_index().is_none() && !p.banks[self.edit_bank].map.contains_key(&k) {
+        if k.bank_index().is_none() && p.stick_use(k).is_none() && !p.banks[self.edit_bank].map.contains_key(&k) {
             let m = Mapping { action: Action::Keys { keys: Vec::new() }, ..Default::default() };
             p.banks[self.edit_bank].map.insert(k, m);
             self.editor.recording_keys = true;
@@ -523,7 +523,9 @@ impl StudioApp {
         // Dock on whichever side leaves the G13 bigger: right in a wide window,
         // bottom in a tall one.
         let avail = ctx.available_rect();
-        let (side_w, bottom_h) = (460.0, (avail.height() * 0.45).clamp(260.0, 420.0));
+        // At the bottom, take whatever height the picture can't use.
+        let spare = avail.height() - avail.width() * crate::ui_picture::H / crate::ui_picture::W;
+        let (side_w, bottom_h) = (460.0, (avail.height() * 0.45).clamp(260.0, 420.0).max(spare.min(avail.height() * 0.7)));
         let fit = |w: f32, h: f32| (w / crate::ui_picture::W).min(h / crate::ui_picture::H);
         let on_side = fit(avail.width() - side_w, avail.height()) >= fit(avail.width(), avail.height() - bottom_h);
         let body = |ui: &mut egui::Ui| {
@@ -592,10 +594,10 @@ impl StudioApp {
         egui::ScrollArea::vertical().id_salt("key-list").auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             let p = &self.profiles[idx];
-            for k in g13_core::keys::ALL_KEYS.iter().copied().filter(|k| k.bank_index().is_none()) {
+            for k in g13_core::keys::ALL_KEYS.iter().copied().filter(|k| k.bank_index().is_none() && p.has_key(*k)) {
                 let m = p.banks[bank].map.get(&k);
                 let w = ui.available_width() - 10.0;
-                let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 32.0), egui::Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 32.0 + theme::TOUCH), egui::Sense::click());
                 let selected = self.selected_key == Some(k);
                 if resp.hovered() {
                     self.hover_list = Some(k);
@@ -609,9 +611,13 @@ impl StudioApp {
                 let stroke = egui::Stroke::new(1.0, if selected { pal.accent() } else if hot { pal.border_strong() } else { pal.border() });
                 ui.painter().rect(rect, 6.0, fill, stroke, egui::StrokeKind::Inside);
                 let y = rect.center().y;
-                ui.painter().text(egui::pos2(rect.left() + 12.0, y), egui::Align2::LEFT_CENTER, short_key_name(k),
+                ui.painter().text(egui::pos2(rect.left() + 12.0, y), egui::Align2::LEFT_CENTER, if p.stick_use(k).is_some() { "Joystick" } else { short_key_name(k) },
                                   theme::bold(12.5), if selected { pal.accent() } else { pal.muted() });
                 match m {
+                    _ if p.stick_use(k).is_some() => {
+                        ui.painter().text(egui::pos2(rect.left() + 96.0, y), egui::Align2::LEFT_CENTER, p.stick_use(k).unwrap_or_default(),
+                                          egui::FontId::proportional(14.0), pal.text());
+                    }
                     Some(m) => {
                         let name = m.display_name();
                         let summary = m.action.summary();
@@ -652,21 +658,32 @@ impl StudioApp {
         let bank = self.edit_bank;
         let mut slot = self.profiles[idx].banks[bank].map.get(&key).cloned();
         let before = slot.clone();
+        let joystick = self.profiles[idx].stick_use(key).is_some();
         ui.horizontal(|ui| {
             if theme::icon_button(ui, Icon::Back, "All keys").clicked() {
                 *close = true;
             }
             let mut job = theme::caps("Edit ", 14.0, pal.text());
-            job.append(key.name(), 0.0, egui::TextFormat { font_id: theme::bold(14.0), color: pal.accent(), extra_letter_spacing: 0.6, ..Default::default() });
+            job.append(if joystick { "Joystick" } else { key.name() }, 0.0, egui::TextFormat { font_id: theme::bold(14.0), color: pal.accent(), extra_letter_spacing: 0.6, ..Default::default() });
             job.append(&format!("   M{}", bank + 1), 0.0, egui::TextFormat { font_id: theme::bold(12.0), color: pal.muted(), ..Default::default() });
             ui.label(job);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if slot.is_some() && ui.button("Clear").clicked() {
+                if slot.is_some() && !joystick && ui.button("Clear").clicked() {
                     self.editor.stop_recording();
                     slot = None;
                 }
             });
         });
+        if key.is_stick_direction() {
+            ui.add_space(4.0);
+            stick_editor(ui, &mut self.profiles[idx], self.editor.gamepad_problem);
+            if self.profiles[idx].stick() != StickMode::Buttons {
+                self.editor.stop_recording();
+                return; // the directions have no mappings of their own
+            }
+            ui.add_space(8.0);
+            theme::section(ui, key.name());
+        }
         if key.bank_index().is_none() {
             ui.add_space(4.0);
             self.preset_bar(ui, &mut slot);
@@ -872,7 +889,7 @@ impl StudioApp {
         }
         ui.add_space(6.0);
         let mut add: Option<String> = None;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             #[cfg(not(target_os = "android"))]
             if ui.button("Browse for program…").clicked() {
                 add = rfd::FileDialog::new().add_filter("Programs", g13_platform::PROGRAM_EXTENSIONS)
@@ -999,12 +1016,7 @@ impl StudioApp {
         let p = &mut self.profiles[idx];
         crate::ui_color::backlight_picker(ui, egui::Id::new(("backlight", p.id, bank)), &mut p.colors[bank]);
         ui.add_space(18.0);
-        theme::section(ui, "Stick");
-        ui.horizontal(|ui| {
-            ui.label("Deadzone");
-            ui.add(egui::Slider::new(&mut p.stick_deadzone, 10..=120));
-        });
-        theme::toggle(ui, &mut p.stick_button_mode, "Button mode");
+        stick_editor(ui, p, self.editor.gamepad_problem);
     }
 
     // ------------------------------------------------------ settings window
@@ -1493,7 +1505,9 @@ fn parse_profiles(bytes: &[u8]) -> Result<Vec<Profile>, String> {
             if it.get("name").is_none() || it.get("banks").is_none() {
                 return Err(bad());
             }
-            serde_json::from_value::<Profile>(it).map_err(|e| format!("{} ({e})", bad()))
+            let mut p = serde_json::from_value::<Profile>(it).map_err(|e| format!("{} ({e})", bad()))?;
+            p.upgrade();
+            Ok(p)
         })
         .collect()
 }
@@ -1530,6 +1544,10 @@ fn short_key_name(k: G13Key) -> &'static str {
         G13Key::StickDown => "Down",
         G13Key::StickLeft => "Left",
         G13Key::StickRight => "Right",
+        G13Key::StickUpLeft => "Up left",
+        G13Key::StickUpRight => "Up right",
+        G13Key::StickDownLeft => "Down left",
+        G13Key::StickDownRight => "Down right",
         k => k.name(),
     }
 }

@@ -82,18 +82,22 @@ impl PadInput {
     }
 }
 
-/// Which inputs are down.
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
-pub struct PadState(u32);
+/// Which inputs are down, and where the G13's stick moves the gamepad's sticks.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct PadState {
+    down: u32,
+    left: (f32, f32),
+    right: (f32, f32),
+}
 
 impl PadState {
     pub fn set(&mut self, input: PadInput, down: bool) {
         let bit = 1 << input as u32;
-        if down { self.0 |= bit } else { self.0 &= !bit }
+        if down { self.down |= bit } else { self.down &= !bit }
     }
 
     pub fn is_down(self, input: PadInput) -> bool {
-        self.0 & (1 << input as u32) != 0
+        self.down & (1 << input as u32) != 0
     }
 
     /// -1, 0 or 1; opposite directions cancel out.
@@ -109,12 +113,20 @@ impl PadState {
         (x / length, y / length)
     }
 
+    /// Move a whole stick, x and y from -1 to 1, right and up positive.
+    pub fn set_stick(&mut self, right: bool, x: f32, y: f32) {
+        *(if right { &mut self.right } else { &mut self.left }) = (x, y);
+    }
+
+    /// Keys that push the stick win over the G13's stick.
     pub fn left_stick(self) -> (f32, f32) {
-        self.stick(LeftStickLeft, LeftStickRight, LeftStickDown, LeftStickUp)
+        let keys = self.stick(LeftStickLeft, LeftStickRight, LeftStickDown, LeftStickUp);
+        if keys == (0.0, 0.0) { self.left } else { keys }
     }
 
     pub fn right_stick(self) -> (f32, f32) {
-        self.stick(RightStickLeft, RightStickRight, RightStickDown, RightStickUp)
+        let keys = self.stick(RightStickLeft, RightStickRight, RightStickDown, RightStickUp);
+        if keys == (0.0, 0.0) { self.right } else { keys }
     }
 
     /// D-pad as (x, y) of -1, 0 or 1, right and down positive.
@@ -141,6 +153,9 @@ mod tests {
         s.set(LeftStickLeft, false);
         assert_eq!(s.left_stick(), (1.0, 0.0));
         assert_eq!(s.right_stick(), (0.0, 0.0));
+        s.set_stick(true, 0.25, -0.5);
+        s.set_stick(false, 0.25, -0.5);
+        assert_eq!((s.left_stick(), s.right_stick()), ((1.0, 0.0), (0.25, -0.5)));
     }
 
     #[test]
@@ -152,6 +167,6 @@ mod tests {
             assert!(!s.is_down(*i));
             s.set(*i, true);
         }
-        assert_eq!(s.0.count_ones() as usize, all.len());
+        assert_eq!(s.down.count_ones() as usize, all.len());
     }
 }

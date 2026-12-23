@@ -36,7 +36,11 @@ impl Gamepad {
     }
 
     pub fn set(&mut self, input: PadInput, down: bool) -> Result<(), String> {
-        self.state.set(input, down);
+        self.change(|s| s.set(input, down))
+    }
+
+    pub fn change(&mut self, change: impl FnOnce(&mut PadState)) -> Result<(), String> {
+        change(&mut self.state);
         self.plug(self.kind)?;
         self.update()
     }

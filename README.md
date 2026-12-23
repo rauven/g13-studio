@@ -115,13 +115,22 @@ may react to G-keys. The app shows a warning when it's running.
 - **What's different.** Typed text is limited to the characters on a US keyboard, and moving
   the pointer to a position doesn't work.
 
+### The stick
+
+Click the stick, or open the **Device** tab, to choose what it is:
+
+- **Button mode off**: a joystick. It moves the gamepad's left stick, its right stick, or the
+  mouse, further or faster the more you push it.
+- **Button mode on**: buttons, one at a time. With 4 sections the nearest of up, down, left
+  and right is pressed; with 8, each diagonal is a button of its own.
+
 ### Gamepad
 
 A key can press buttons or push a stick on a virtual gamepad, which games see as a real
 Xbox 360 or DualShock 4 controller. Choose **Gamepad** as a key's action, then what it
-presses. To steer with a stick, give four keys (or the G13's stick directions) **Left
+presses. To steer with keys, give four of them **Left
 stick** Up, Down, Left and Right: each pushes the stick all the way, and two together make a
-diagonal. The kind of gamepad is chosen per profile.
+diagonal. The G13's own stick can be a gamepad stick too, see [The stick](#the-stick). The kind of gamepad is chosen per profile.
 
 - **Windows** needs the free [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases/latest)
   driver.
@@ -152,7 +161,7 @@ The profile in the screenshots shows a few things you can put on a key:
   name you gave it) and its LCD showing exactly what the device's screen shows, in
   the bank's backlight colour. Beside it is a panel with four tabs: **Keys** (every
   key and what it does; click one to edit it), **Programs** (name, default profile,
-  the programs that switch to it), **Script** and **Device** (backlight colours, stick deadzone and button mode). Clicking a key on the
+  the programs that switch to it), **Script** and **Device** (backlight colours, and the stick). Clicking a key on the
   G13 edits it; double-click or right-click a blank key to start recording straight
   away; Esc goes back to the key list. The panel docks on the right in a wide window
   and at the bottom in a tall one, whichever leaves the G13 bigger. The top bar holds
@@ -190,7 +199,7 @@ The profile in the screenshots shows a few things you can put on a key:
 - **Saving to the G13's memory.** Reading works, but the write protocol is
   undocumented. It needs a USB capture of Logitech Gaming Software saving profiles.
 - Starting with the computer, custom LCD screens, and other platforms.
-- Gamepad steps in macros and scripts, and moving a gamepad stick gradually with the G13's.
+- Gamepad steps in macros and scripts.
 
 ## Code layout
 

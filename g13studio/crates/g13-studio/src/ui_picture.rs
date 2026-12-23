@@ -212,7 +212,7 @@ pub fn picture(ui: &mut egui::Ui, inp: &PictureInput) -> PictureOutput {
     }
 
     // Callouts for the stick directions and thumb buttons, like Logitech's software.
-    let list = callouts();
+    let list: Vec<_> = callouts().into_iter().filter(|(k, _, _)| inp.profile.has_key(*k)).collect();
     let total = list.len() as f32 * (CALLOUT_H + 10.0) - 10.0;
     let top = (sc.y - o.y) / scale - total / 2.0;
     for (i, (key, tag, target)) in list.into_iter().enumerate() {
@@ -240,7 +240,7 @@ pub fn picture(ui: &mut egui::Ui, inp: &PictureInput) -> PictureOutput {
         let tag_c = if pressed { Color32::WHITE } else { pal.muted() };
         let name_c = if pressed { Color32::WHITE } else if selected { pal.accent() } else if mapping.is_some() { pal.text() } else { pal.faint() };
         let mut x = kr.left() + 9.0 * scale;
-        if key.is_stick_direction() {
+        if key.is_stick_direction() && inp.profile.stick_use(key).is_none() {
             let c = pos2(x + 4.0 * scale, kr.center().y);
             let s = 4.5 * scale;
             let pts = match key {
@@ -252,12 +252,14 @@ pub fn picture(ui: &mut egui::Ui, inp: &PictureInput) -> PictureOutput {
             painter.add(egui::Shape::convex_polygon(pts.to_vec(), tag_c, Stroke::NONE));
             x += 16.0 * scale;
         } else {
+            let tag = if key == StickUp { "Stick" } else { tag };
             let g = ui.painter().layout_no_wrap(tag.to_string(), FontId::proportional((10.5 * scale).max(8.0)), tag_c);
             let w = g.size().x;
             painter.galley(pos2(x, kr.center().y - g.size().y / 2.0), g, tag_c);
             x += w + 8.0 * scale;
         }
         let text = mapping.map(|m| m.display_name()).unwrap_or_else(|| if key.is_stick_direction() { tag.to_string() } else { String::new() });
+        let text = inp.profile.stick_use(key).map_or(text, String::from);
         let mut job = egui::text::LayoutJob::simple_singleline(text, FontId::proportional((13.0 * scale).max(8.5)), name_c);
         job.wrap.max_width = (kr.right() - 8.0 * scale - x).max(8.0);
         job.wrap.max_rows = 1;
@@ -276,27 +278,27 @@ pub fn picture(ui: &mut egui::Ui, inp: &PictureInput) -> PictureOutput {
         let rr = r * scale;
         painter.circle(c, rr, pal.card(), Stroke::new(1.0, pal.border_strong()));
         let faint = Stroke::new(1.0, pal.border());
-        if inp.profile.stick_button_mode {
-            // Four sectors split on the diagonals: one direction at a time.
-            let d = rr * std::f32::consts::FRAC_1_SQRT_2;
-            painter.line_segment([c - vec2(d, d), c + vec2(d, d)], faint);
-            painter.line_segment([c - vec2(d, -d), c + vec2(d, -d)], faint);
-        } else {
-            painter.line_segment([c - vec2(rr, 0.0), c + vec2(rr, 0.0)], faint);
-            painter.line_segment([c - vec2(0.0, rr), c + vec2(0.0, rr)], faint);
-        }
-        // A wedge at the rim for each direction, lit while it is on.
-        for (key, dir) in [(StickUp, vec2(0.0, -1.0)), (StickDown, vec2(0.0, 1.0)),
-                           (StickLeft, vec2(-1.0, 0.0)), (StickRight, vec2(1.0, 0.0))] {
-            let on = inp.pressed.contains(&key);
+        // Every section of the stick, clockwise from up.
+        let around = [StickUp, StickUpRight, StickRight, StickDownRight, StickDown, StickDownLeft, StickLeft, StickUpLeft];
+        let buttons = inp.profile.stick() == g13_core::model::StickMode::Buttons;
+        let half = if inp.profile.has_key(StickUpRight) { 22.5f32 } else { 45.0 };
+        for (i, key) in around.into_iter().enumerate().filter(|(_, k)| buttons && inp.profile.has_key(*k)) {
+            let turned = |degrees: f32| {
+                let a = (i as f32 * 45.0 + degrees).to_radians();
+                vec2(a.sin(), -a.cos())
+            };
+            painter.line_segment([c, c + turned(half) * rr], faint);
+            // A wedge at the rim, lit while the section is pressed; click it to edit.
+            let dir = turned(0.0);
+            let resp = interact(Rect::from_center_size(c + dir * (rr - 12.0 * scale), vec2(30.0, 30.0) * scale), key, "section", &mut out);
             let side = vec2(-dir.y, dir.x);
-            let tip = c + dir * (rr - 4.0 * scale);
             let base = c + dir * (rr - 14.0 * scale);
-            let pts = vec![tip, base + side * 7.0 * scale, base - side * 7.0 * scale];
-            painter.add(egui::Shape::convex_polygon(pts, if on { pal.accent() } else { pal.border_strong() }, Stroke::NONE));
+            let pts = vec![c + dir * (rr - 4.0 * scale), base + side * 7.0 * scale, base - side * 7.0 * scale];
+            let lit = inp.pressed.contains(&key) || inp.selected == Some(key) || resp.hovered();
+            painter.add(egui::Shape::convex_polygon(pts, if lit { pal.accent() } else { pal.border_strong() }, Stroke::NONE));
         }
         let (cx, cy) = inp.stick_center.unwrap_or((128, 128));
-        let dz = inp.profile.stick_deadzone as f32 / 128.0 * rr;
+        let dz = inp.profile.deadzone() as f32 / 128.0 * rr;
         let ac = pal.accent();
         painter.circle(c, dz, Color32::from_rgba_unmultiplied(ac.r(), ac.g(), ac.b(), 22), Stroke::new(1.0, pal.accent()));
         let mut pos = vec2(inp.stick.0 as f32 - cx as f32, inp.stick.1 as f32 - cy as f32) / 128.0 * rr;

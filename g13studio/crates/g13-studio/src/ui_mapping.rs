@@ -292,7 +292,7 @@ fn action_details(ui: &mut egui::Ui, m: &mut Mapping, pad: &mut PadKind, st: &mu
         Action::Text { text, press_ms, gap_ms } => {
             ui.add(egui::TextEdit::multiline(text).desired_rows(4).desired_width(f32::INFINITY)
                 .hint_text("Text to type"));
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Hold");
                 ms(ui, press_ms, 2000);
                 ui.label("Gap");
@@ -301,7 +301,7 @@ fn action_details(ui: &mut egui::Ui, m: &mut Mapping, pad: &mut PadKind, st: &mu
         }
         Action::Mouse(ma) => mouse_editor(ui, ma, st),
         Action::Media { command } => {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Command");
                 media_picker(ui, "media", command);
             });
@@ -321,7 +321,7 @@ fn action_details(ui: &mut egui::Ui, m: &mut Mapping, pad: &mut PadKind, st: &mu
         }
         Action::Macro { steps } => macro_editor(ui, steps, st),
         Action::Script { function } => {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Function");
                 egui::ComboBox::from_id_salt("script-fn")
                     .selected_text(if function.is_empty() { "Choose…" } else { function.as_str() })
@@ -360,7 +360,7 @@ fn timing(ui: &mut egui::Ui, m: &mut Mapping) {
             _ => { theme::toggle(ui, stop_on_release, "Stop on release"); }
         },
         Trigger::Repeat { count, press_ms, gap_ms, stop_on_release } => {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.add(DragValue::new(count).range(1..=1000).suffix(" times"));
                 ui.label("hold");
                 ms(ui, press_ms, 10_000);
@@ -370,7 +370,7 @@ fn timing(ui: &mut egui::Ui, m: &mut Mapping) {
             theme::toggle(ui, stop_on_release, "Stop on release");
         }
         Trigger::WhileHeld { press_ms, gap_ms } => {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Hold");
                 ms(ui, press_ms, 10_000);
                 ui.label("gap");
@@ -379,7 +379,7 @@ fn timing(ui: &mut egui::Ui, m: &mut Mapping) {
         }
     }
     ui.add_space(8.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         theme::toggle(ui, &mut m.jitter.enabled, "Jitter");
         ui.add_enabled_ui(m.jitter.enabled, |ui| {
             ui.add(DragValue::new(&mut m.jitter.min_ms).range(-5000..=5000).suffix(" ms"));
@@ -409,7 +409,7 @@ fn keys_editor(ui: &mut egui::Ui, keys: &mut Vec<String>, st: &mut EditorState) 
             keys.remove(i);
         }
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let label = if st.recording_keys { "Press keys…" } else { "Record" };
         let btn = if st.recording_keys { theme::primary(ui, label) } else { egui::Button::new(label) };
         if ui.add(btn).clicked() {
@@ -453,8 +453,47 @@ fn keys_editor(ui: &mut egui::Ui, keys: &mut Vec<String>, st: &mut EditorState) 
     keys.sort_by_key(|k| vk_from_name(k).map_or(1, |vk| if is_modifier(vk) { 0 } else { 1 }));
 }
 
-/// Which gamepad the profile emulates, and what this key presses on it.
-fn gamepad_editor(ui: &mut egui::Ui, inputs: &mut Vec<PadInput>, pad: &mut PadKind, problem: Option<(&str, Option<&str>)>) {
+/// Button mode on: the stick is four keys. Off: a joystick that moves one thing.
+pub fn stick_editor(ui: &mut egui::Ui, p: &mut Profile, problem: Option<(&str, Option<&str>)>) {
+    theme::section(ui, "Stick");
+    let mut mode = p.stick();
+    let mut buttons = mode == StickMode::Buttons;
+    if theme::toggle(ui, &mut buttons, "Button mode").changed() {
+        mode = if buttons { StickMode::Buttons } else { StickMode::JOYSTICK };
+        p.stick_mode = Some(mode);
+    }
+    if buttons {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Sections");
+            theme::segmented(ui, &mut p.stick_sections, &[(4, "4"), (8, "8")]);
+        });
+    } else {
+        ui.label("The joystick moves the");
+        let modes: Vec<(StickMode, &str)> = StickMode::JOYSTICKS.iter().map(|m| (*m, m.label())).collect();
+        if theme::choice_grid(ui, &mut mode, &modes, if ui.available_width() > 420.0 { 3 } else { 1 }) {
+            p.stick_mode = Some(mode);
+        }
+        if mode == StickMode::Mouse {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Speed");
+                ui.add(egui::Slider::new(&mut p.mouse_speed, 100..=5000));
+            });
+        } else {
+            pad_picker(ui, &mut p.gamepad, problem);
+        }
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Deadzone");
+        if buttons {
+            ui.add(egui::Slider::new(&mut p.stick_deadzone, 10..=120));
+        } else {
+            ui.add(egui::Slider::new(&mut p.stick_analog_deadzone, 0..=60));
+        }
+    });
+}
+
+/// Which gamepad the profile emulates.
+fn pad_picker(ui: &mut egui::Ui, pad: &mut PadKind, problem: Option<(&str, Option<&str>)>) {
     if let Some((text, link)) = problem {
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(AMBER, text);
@@ -464,10 +503,15 @@ fn gamepad_editor(ui: &mut egui::Ui, inputs: &mut Vec<PadInput>, pad: &mut PadKi
         });
     }
     let kinds: Vec<(PadKind, &str)> = PadKind::ALL.iter().map(|k| (*k, k.label())).collect();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         theme::segmented(ui, pad, &kinds);
         ui.label(RichText::new("for the whole profile").color(Pal::of(ui).muted()));
     });
+}
+
+/// What this key presses on the gamepad.
+fn gamepad_editor(ui: &mut egui::Ui, inputs: &mut Vec<PadInput>, pad: &mut PadKind, problem: Option<(&str, Option<&str>)>) {
+    pad_picker(ui, pad, problem);
     for (group, all) in PadInput::GROUPS {
         ui.add_space(4.0);
         ui.label(RichText::new(group).color(Pal::of(ui).muted()));
@@ -483,7 +527,7 @@ fn gamepad_editor(ui: &mut egui::Ui, inputs: &mut Vec<PadInput>, pad: &mut PadKi
 }
 
 fn mouse_editor(ui: &mut egui::Ui, ma: &mut MouseAction, st: &mut EditorState) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let mut moving = ma.move_to.is_some();
         // Android can't move the pointer to a position.
         if (moving || !cfg!(target_os = "android")) && ui.checkbox(&mut moving, "Move to").changed() {
@@ -512,7 +556,7 @@ fn mouse_editor(ui: &mut egui::Ui, ma: &mut MouseAction, st: &mut EditorState) {
             }
         }
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Button");
         let mut b = ma.button;
         egui::ComboBox::from_id_salt("mouse-btn")
@@ -528,12 +572,14 @@ fn mouse_editor(ui: &mut egui::Ui, ma: &mut MouseAction, st: &mut EditorState) {
         if ma.button.is_some() {
             let ops: Vec<(ButtonOp, &str)> = ButtonOp::ALL.iter().map(|o| (*o, o.label())).collect();
             theme::segmented(ui, &mut ma.op, &ops);
-            if ma.op == ButtonOp::Click {
-                ui.label("for");
-                ms(ui, &mut ma.press_ms, 5000);
-            }
         }
     });
+    if ma.button.is_some() && ma.op == ButtonOp::Click {
+        ui.horizontal(|ui| {
+            ui.label("Hold for");
+            ms(ui, &mut ma.press_ms, 5000);
+        });
+    }
 }
 
 fn step_params(ui: &mut egui::Ui, i: usize, op: &mut StepOp) {
@@ -559,7 +605,7 @@ fn step_params(ui: &mut egui::Ui, i: usize, op: &mut StepOp) {
 
 fn macro_editor(ui: &mut egui::Ui, steps: &mut Vec<MacroStep>, st: &mut EditorState) {
     let pal = Pal::of(ui);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui.button("Add").clicked() {
             steps.push(MacroStep { op: StepOp::KeyTap { key: "A".into() }, delay_ms: 50 });
         }
@@ -599,7 +645,6 @@ fn macro_editor(ui: &mut egui::Ui, steps: &mut Vec<MacroStep>, st: &mut EditorSt
                             if kind != step.op.kind() {
                                 step.op = StepOp::default_for(kind);
                             }
-                            step_params(ui, i, &mut step.op);
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 0.0;
                                 if theme::small_icon_button(ui, Icon::Close, "Delete step").clicked() { action = Some((i, 0)); }
@@ -607,6 +652,9 @@ fn macro_editor(ui: &mut egui::Ui, steps: &mut Vec<MacroStep>, st: &mut EditorSt
                                 if theme::small_icon_button(ui, Icon::Up, "Move up").clicked() { action = Some((i, -1)); }
                             });
                         });
+                        if step.op != StepOp::Wait {
+                            ui.horizontal_wrapped(|ui| step_params(ui, i, &mut step.op));
+                        }
                     });
                 ui.horizontal(|ui| {
                     ui.add_space(34.0);
@@ -663,28 +711,61 @@ fn macro_editor(ui: &mut egui::Ui, steps: &mut Vec<MacroStep>, st: &mut EditorSt
 mod tests {
     use super::*;
 
+    /// Every editor, with every trigger, in the narrowest side panel: nothing may stick out.
     #[test]
     fn editors_fit_the_side_panel() {
-        fits_the_side_panel(Action::Launch { path: String::new(), args: String::new() });
-        fits_the_side_panel(Action::Gamepad { inputs: vec![PadInput::A] });
-    }
-
-    fn fits_the_side_panel(action: Action) {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
-        let mut slot = Some(Mapping { action, ..Default::default() });
-        let mut st = EditorState::default();
-        let mut widths = Vec::new();
-        for _ in 0..20 {
+        crate::theme::apply(&ctx, ThemeMode::Light);
+        let pos = MousePos { x: -12345.0, y: -12345.0, unit: PosUnit::Pixels };
+        let mut actions: Vec<Action> = KINDS.iter().filter_map(|k| default_action(k.0)).collect();
+        actions.push(Action::Mouse(MouseAction { move_to: Some(pos.clone()), press_ms: 5000, ..Default::default() }));
+        actions.push(Action::Keys { keys: ["Right Ctrl", "Right Shift", "Right Alt", "Print Screen"].map(String::from).to_vec() });
+        for kind in StepOp::KINDS {
+            let op = if kind == "Mouse move" { StepOp::MouseMove { pos: pos.clone() } } else { StepOp::default_for(kind) };
+            actions.push(Action::Macro { steps: vec![MacroStep { op, delay_ms: 600_000 }] });
+        }
+        let triggers = [
+            Trigger::Once { stop_on_release: false },
+            Trigger::Repeat { count: 1000, press_ms: 10_000, gap_ms: 60_000, stop_on_release: false },
+            Trigger::WhileHeld { press_ms: 10_000, gap_ms: 60_000 },
+        ];
+        let jitter = Jitter { enabled: true, min_ms: -5000, max_ms: -5000 };
+        let mut problems = Vec::new();
+        for mode in StickMode::JOYSTICKS.into_iter().chain([StickMode::Buttons]) {
+            let mut p = Profile { stick_mode: Some(mode), mouse_speed: 5000, ..Default::default() };
             let _ = ctx.run(egui::RawInput::default(), |ctx| {
-                let r = egui::SidePanel::right("p").default_width(460.0).show(ctx, |ui| {
-                    ui.spacing_mut().button_padding.x = 12.0;
-                    egui::ScrollArea::vertical().auto_shrink([false, false])
-                        .show(ui, |ui| mapping_editor(ui, G13Key::G4, &mut slot, &mut PadKind::default(), &mut st));
+                egui::Area::new("a".into()).show(ctx, |ui| {
+                    ui.set_width(344.0);
+                    stick_editor(ui, &mut p, None);
+                    if ui.min_rect().width() > 344.5 {
+                        problems.push(format!("stick as {}: {} wide", mode.label(), ui.min_rect().width()));
+                    }
                 });
-                widths.push(r.response.rect.width());
             });
         }
-        assert!(widths.iter().all(|w| (w - widths[0]).abs() < 0.5), "{widths:?}");
+        for action in &actions {
+            for trigger in &triggers {
+                let m = Mapping { action: action.clone(), trigger: trigger.clone(), jitter: jitter.clone(), ..Default::default() };
+                let mut slot = Some(m);
+                let mut st = EditorState::default();
+                let (mut content, mut room) = (0.0, 0.0);
+                for _ in 0..3 {
+                    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 2000.0));
+                    let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ctx| {
+                        let frame = egui::Frame::new().inner_margin(egui::Margin::symmetric(18, 4));
+                        egui::SidePanel::right("p").exact_width(380.0).frame(frame).show(ctx, |ui| {
+                            let out = egui::ScrollArea::vertical().auto_shrink([false, false])
+                                .show(ui, |ui| mapping_editor(ui, G13Key::G4, &mut slot, &mut PadKind::DualShock4, &mut st));
+                            (content, room) = (out.content_size.x, out.inner_rect.width());
+                        });
+                    });
+                }
+                if content > room + 0.5 {
+                    problems.push(format!("{} / {}: {content} wide in {room}", action.summary(), trigger.label()));
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
     }
 }

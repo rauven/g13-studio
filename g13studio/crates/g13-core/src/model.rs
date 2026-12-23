@@ -20,9 +20,21 @@ pub struct Profile {
     pub script: String,
     /// Stick deflection (0–127) before a direction counts as pressed.
     pub stick_deadzone: u8,
-    /// Button mode: the stick acts as four buttons, only one on at a time (a
-    /// diagonal picks the nearer direction instead of pressing both).
+    /// Only read, from profiles saved before `stick_sections`: false meant that a diagonal
+    /// pressed two directions.
+    #[serde(skip_serializing)]
     pub stick_button_mode: bool,
+    /// In button mode, how many buttons the stick has: 4, or 8 with the diagonals. 0 in
+    /// older profiles, until [`Profile::upgrade`].
+    #[serde(default)]
+    pub stick_sections: u8,
+    /// What the stick is, once chosen; see [`Profile::stick`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stick_mode: Option<StickMode>,
+    /// Deadzone when the stick moves the mouse or a gamepad stick.
+    pub stick_analog_deadzone: u8,
+    /// Mouse speed with the stick pushed all the way, in pixels per second.
+    pub mouse_speed: u32,
     /// The gamepad that this profile's gamepad mappings press.
     pub gamepad: PadKind,
 }
@@ -38,6 +50,10 @@ impl Default for Profile {
             script: String::new(),
             stick_deadzone: 50,
             stick_button_mode: false,
+            stick_sections: 4,
+            stick_mode: None,
+            stick_analog_deadzone: 12,
+            mouse_speed: 1200,
             gamepad: PadKind::default(),
         }
     }
@@ -57,9 +73,91 @@ impl Profile {
         self.banks.get(bank).and_then(|b| b.map.get(&key))
     }
 
-    /// Whether any key, in any bank, presses the gamepad.
+    /// Bring a profile from an older version up to date. Its stick pressed two directions on a
+    /// diagonal; now a diagonal is a button of its own, so give it both directions' keys.
+    pub fn upgrade(&mut self) {
+        if self.stick_sections != 0 {
+            return;
+        }
+        self.stick_sections = 4;
+        if self.stick_button_mode || self.stick() != StickMode::Buttons {
+            return;
+        }
+        self.stick_sections = 8;
+        for bank in &mut self.banks {
+            for diagonal in crate::keys::ALL_KEYS {
+                let Some(sides) = diagonal.neighbours() else { continue };
+                let keys: Vec<String> = sides.iter().filter_map(|k| match bank.map.get(k).map(|m| &m.action) {
+                    Some(Action::Keys { keys }) => Some(keys.clone()),
+                    _ => None,
+                }).flatten().collect();
+                if !keys.is_empty() {
+                    bank.map.entry(diagonal).or_insert(Mapping { action: Action::Keys { keys }, ..Default::default() });
+                }
+            }
+        }
+    }
+
+    /// What the stick is. Until the user chooses, it's a joystick, unless its directions have
+    /// mappings (as in profiles from before there was a choice).
+    pub fn stick(&self) -> StickMode {
+        self.stick_mode.unwrap_or_else(|| {
+            if self.banks.iter().flat_map(|b| b.map.keys()).any(|k| k.is_stick_direction()) {
+                StickMode::Buttons
+            } else {
+                StickMode::JOYSTICK
+            }
+        })
+    }
+
+    /// What a stick direction does because of the stick mode, if it isn't a key.
+    pub fn stick_use(&self, key: G13Key) -> Option<&'static str> {
+        (key.is_stick_direction() && self.stick() != StickMode::Buttons).then(|| self.stick().label())
+    }
+
+    /// Whether to list the key with the current stick settings: a joystick is one entry (under
+    /// "Stick up"), and the diagonals need eight sections.
+    pub fn has_key(&self, key: G13Key) -> bool {
+        if key.is_stick_direction() && self.stick() != StickMode::Buttons {
+            return key == G13Key::StickUp;
+        }
+        key.neighbours().is_none() || (self.stick() == StickMode::Buttons && self.stick_sections == 8)
+    }
+
+    /// The deadzone for the current stick mode.
+    pub fn deadzone(&self) -> u8 {
+        if self.stick() == StickMode::Buttons { self.stick_deadzone } else { self.stick_analog_deadzone }
+    }
+
+    /// Whether the user made the stick, or any key in any bank, use the gamepad.
     pub fn uses_gamepad(&self) -> bool {
-        self.banks.iter().flat_map(|b| b.map.values()).any(|m| matches!(m.action, Action::Gamepad { .. }))
+        matches!(self.stick_mode, Some(StickMode::LeftStick | StickMode::RightStick)) || self.banks.iter().flat_map(|b| b.map.values()).any(|m| matches!(m.action, Action::Gamepad { .. }))
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StickMode {
+    /// Button mode: each direction is a key with its own mapping.
+    Buttons,
+    /// Moves the mouse, faster the further it's pushed.
+    Mouse,
+    /// Moves a stick of the virtual gamepad along with it.
+    LeftStick,
+    RightStick,
+}
+
+impl StickMode {
+    /// What it can be when it isn't in button mode.
+    pub const JOYSTICKS: [StickMode; 3] = [StickMode::LeftStick, StickMode::RightStick, StickMode::Mouse];
+    /// The one to start with. Macs can't have the gamepad.
+    pub const JOYSTICK: StickMode = if cfg!(target_os = "macos") { StickMode::Mouse } else { StickMode::LeftStick };
+    pub fn label(self) -> &'static str {
+        match self {
+            StickMode::Buttons => "Buttons",
+            StickMode::Mouse => "Mouse",
+            StickMode::LeftStick => "Gamepad left stick",
+            StickMode::RightStick => "Gamepad right stick",
+        }
     }
 }
 
@@ -556,6 +654,30 @@ mod tests {
         let d = p.duplicate();
         assert_ne!(d.id, p.id);
         assert_eq!(d.banks, p.banks);
+    }
+
+    #[test]
+    fn stick_is_a_joystick_unless_its_directions_have_mappings() {
+        // A profile saved before the choice existed.
+        let old = |banks: &str| serde_json::from_str::<Profile>(&format!(r#"{{"name":"Old","banks":{banks}}}"#)).unwrap();
+        assert_eq!(old(r#"[{"map":{}},{"map":{}},{"map":{}}]"#).stick(), StickMode::JOYSTICK);
+        let mut wasd = old(r#"[{"map":{"StickUp":{"action":{"type":"Keys","keys":["W"]}}}},{"map":{}},{"map":{}}]"#);
+        assert_eq!(wasd.stick(), StickMode::Buttons);
+        // Its diagonals keep pressing both keys, now as one button.
+        wasd.banks[0].map.insert(G13Key::StickRight, Mapping { action: Action::Keys { keys: vec!["D".into()] }, ..Default::default() });
+        wasd.upgrade();
+        assert_eq!(wasd.stick_sections, 8);
+        assert_eq!(wasd.banks[0].map[&G13Key::StickUpRight].action, Action::Keys { keys: vec!["W".into(), "D".into()] });
+        assert!(!wasd.banks[1].map.contains_key(&G13Key::StickUpRight));
+        let mut single = old(r#"[{"map":{"StickUp":{"action":{"type":"Keys","keys":["W"]}}}},{"map":{}},{"map":{}}]"#);
+        single.stick_button_mode = true;
+        single.upgrade();
+        assert_eq!((single.stick_sections, single.banks[0].map.len()), (4, 1));
+        assert_eq!(wasd.stick_use(G13Key::StickUp), None);
+        wasd.stick_mode = Some(StickMode::Mouse);
+        assert_eq!(wasd.stick_use(G13Key::StickUp), Some("Mouse"));
+        assert_eq!(wasd.stick_use(G13Key::G1), None);
+        assert!(!Profile::new("New").uses_gamepad());
     }
 
     #[test]

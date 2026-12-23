@@ -54,6 +54,8 @@ HOOKS (optional)
        \"THUMB_LEFT\" \"THUMB_DOWN\" \"STICK_PRESS\"
        \"STICK_UP\" \"STICK_DOWN\"
        \"STICK_LEFT\" \"STICK_RIGHT\"
+       \"STICK_UP_LEFT\" \"STICK_UP_RIGHT\"
+       \"STICK_DOWN_LEFT\" \"STICK_DOWN_RIGHT\"
 
 KEYS
   tap(\"A\")   down(\"Ctrl\")   up(\"Ctrl\")

@@ -205,6 +205,8 @@ pub fn import_xml(xml: &str) -> Result<ImportResult, String> {
                 }
             }
         }
+        p.stick_sections = 0; // Logitech's diagonals press two directions
+        p.upgrade();
         profiles.push(p);
     }
     Ok(ImportResult { profiles, warnings })

@@ -162,6 +162,7 @@ impl Sink for WinSink {
             Output::CharDown(c) => send(&char_events(*c, false)),
             Output::CharUp(c) => send(&char_events(*c, true)),
             Output::MouseMove(p) => send(&[move_event(p)]),
+            Output::MouseMoveBy(dx, dy) => send(&[mouse_input(*dx, *dy, 0, MOUSEEVENTF_MOVE)]),
             Output::MouseDown(b) => send(&[button_event(*b, false)]),
             Output::MouseUp(b) => send(&[button_event(*b, true)]),
             Output::Wheel(n) => send(&[mouse_input(0, 0, n * 120, MOUSEEVENTF_WHEEL)]),
@@ -172,6 +173,7 @@ impl Sink for WinSink {
             }
             Output::PadDown(i) => self.gamepad.lock().unwrap().set(*i, true),
             Output::PadUp(i) => self.gamepad.lock().unwrap().set(*i, false),
+            Output::PadStick { right, x, y } => self.gamepad.lock().unwrap().change(|s| s.set_stick(*right, *x, *y)),
             Output::Launch { path, args } => launch(path, args),
             Output::Script { .. } | Output::Nop => Ok(()),
         }

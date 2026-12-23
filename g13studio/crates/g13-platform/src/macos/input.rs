@@ -259,7 +259,7 @@ impl Sink for MacSink {
         match out {
             Output::Launch { path, args } => return launch(path, args),
             Output::PadDown(_) => return Err(NO_GAMEPAD.into()),
-            Output::PadPlug(_) | Output::PadUp(_) | Output::Script { .. } | Output::Nop => return Ok(()),
+            Output::PadPlug(_) | Output::PadUp(_) | Output::PadStick { .. } | Output::Script { .. } | Output::Nop => return Ok(()),
             _ => {}
         }
         let mut st = self.state.lock().unwrap();
@@ -269,6 +269,12 @@ impl Sink for MacSink {
             Output::CharDown(c) => character(*c, true),
             Output::CharUp(c) => character(*c, false),
             Output::MouseMove(p) => move_pointer(&mut st, p),
+            Output::MouseMoveBy(dx, dy) => {
+                // From where the pointer really is: it stops at the edges of the screen.
+                st.moved = None;
+                let at = st.pointer();
+                move_pointer(&mut st, &MousePos { x: at.x as f32 + *dx as f32, y: at.y as f32 + *dy as f32, unit: PosUnit::Pixels })
+            }
             Output::MouseDown(b) => button(&mut st, *b, true),
             Output::MouseUp(b) => button(&mut st, *b, false),
             Output::Wheel(n) => wheel(&st, *n),
