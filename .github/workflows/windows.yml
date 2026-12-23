@@ -1,0 +1,38 @@
+# Builds the Windows exe on GitHub. Download it from the run's page, under Artifacts.
+# Publishing a release builds it again and adds it to the release.
+name: Windows app
+
+on:
+  push:
+    paths: ["g13studio/**", ".github/workflows/windows.yml"]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write # to add the exe to a release
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: g13studio
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: cargo build --release --locked -p g13-studio
+      - uses: actions/upload-artifact@v7
+        with:
+          name: g13-studio-windows
+          path: g13studio/target/release/g13-studio.exe
+          if-no-files-found: error
+      # After the upload, so the app can be tried even if a test fails.
+      - run: cargo test --locked
+      - if: github.event_name == 'release'
+        run: gh release upload "$TAG" target/release/g13-studio.exe --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}

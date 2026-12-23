@@ -1,5 +1,5 @@
 //! OS-specific parts of G13 Studio behind one small API, so the app compiles
-//! everywhere and gains real support per platform. Windows and macOS are
+//! everywhere and gains real support per platform. Windows, macOS and Android are
 //! implemented; other platforms get stubs.
 
 #[cfg(any(windows, target_os = "macos", test))]
@@ -10,8 +10,26 @@ pub mod lcd;
 #[cfg(windows)]
 mod windows {
     pub mod apps;
+    pub mod gamepad;
     pub mod input;
 }
+
+// The input codes have no system calls, so their tests run everywhere.
+#[cfg(any(target_os = "android", test))]
+mod android {
+    #[cfg(target_os = "android")]
+    pub mod bridge;
+    #[cfg(target_os = "android")]
+    pub mod hid;
+    #[cfg(target_os = "android")]
+    pub mod input;
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub mod linux;
+    #[cfg(target_os = "android")]
+    pub mod uinput;
+}
+#[cfg(target_os = "android")]
+pub use android::bridge::{pick_files, save_file, take_file};
 
 // The key map has no system calls, so its tests run everywhere.
 #[cfg(any(target_os = "macos", test))]
@@ -34,13 +52,17 @@ use std::sync::Arc;
 pub fn output_sink() -> Arc<dyn Sink> {
     #[cfg(windows)]
     {
-        Arc::new(windows::input::WinSink)
+        Arc::new(windows::input::WinSink::default())
     }
     #[cfg(target_os = "macos")]
     {
         Arc::new(macos::input::MacSink::default())
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    {
+        Arc::new(android::input::AndroidSink::default())
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
     {
         struct Unsupported;
         impl Sink for Unsupported {
@@ -58,7 +80,9 @@ pub fn foreground_exe() -> Option<String> {
     return windows::apps::foreground_exe();
     #[cfg(target_os = "macos")]
     return macos::apps::foreground_exe();
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    return android::bridge::apps().into_iter().next().map(|(_, package)| package);
+    #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
     None
 }
 
@@ -68,17 +92,22 @@ pub fn running_exes() -> Vec<String> {
     return windows::apps::running_exes();
     #[cfg(target_os = "macos")]
     return macos::apps::running_exes();
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    return android::bridge::apps().into_iter().map(|(_, package)| package).collect();
+    #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
     Vec::new()
 }
 
-/// Visible windows as (title, exe path); on a Mac, open apps as (name, app path).
+/// Visible windows as (title, exe path); on a Mac or Android, open apps as (name, app path
+/// or package).
 pub fn windowed_apps() -> Vec<(String, String)> {
     #[cfg(windows)]
     return windows::apps::windowed_apps();
     #[cfg(target_os = "macos")]
     return macos::apps::windowed_apps();
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    return android::bridge::apps();
+    #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
     Vec::new()
 }
 
@@ -155,11 +184,23 @@ pub fn local_time() -> String {
     return windows::apps::local_time();
     #[cfg(target_os = "macos")]
     return macos::apps::local_time();
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    return android_time();
+    #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
     {
         let s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         format!("{:02}:{:02}:{:02}", s / 3600 % 24, s / 60 % 60, s % 60)
     }
+}
+
+#[cfg(target_os = "android")]
+fn android_time() -> String {
+    let t = unsafe {
+        let mut t: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&libc::time(std::ptr::null_mut()), &mut t);
+        t
+    };
+    format!("{:02}:{:02}:{:02}", t.tm_hour, t.tm_min, t.tm_sec)
 }
 
 /// Whether a process with this file name is running.
@@ -193,11 +234,14 @@ pub fn init(ask_permission: bool) {
     let _ = ask_permission;
 }
 
-/// Whether the system lets this app send keys and clicks (macOS asks the user).
+/// Whether the system lets this app send keys and clicks (macOS asks the user; Android
+/// needs Shizuku).
 pub fn output_allowed() -> bool {
     #[cfg(target_os = "macos")]
     return macos::access::output_allowed();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "android")]
+    return android::bridge::output_ready();
+    #[cfg(not(any(target_os = "macos", target_os = "android")))]
     true
 }
 
@@ -205,6 +249,20 @@ pub fn output_allowed() -> bool {
 pub fn open_output_settings() {
     #[cfg(target_os = "macos")]
     macos::access::open_output_settings();
+    #[cfg(target_os = "android")]
+    android::bridge::ask_output();
+}
+
+/// Why gamepad mappings can't work right now, if so, and a page that helps.
+pub fn gamepad_problem() -> Option<(&'static str, Option<&'static str>)> {
+    #[cfg(windows)]
+    if !windows::gamepad::driver_installed() {
+        return Some(("Gamepads need the free ViGEmBus driver.", Some("https://github.com/nefarius/ViGEmBus/releases/latest")));
+    }
+    #[cfg(target_os = "macos")]
+    return Some((macos::input::NO_GAMEPAD, None));
+    #[cfg(not(target_os = "macos"))]
+    None
 }
 
 /// Hide the app but keep it running (macOS; Windows hides to the tray by itself).
@@ -217,7 +275,9 @@ pub fn hide_app() {
 pub fn is_self(path: &str) -> bool {
     #[cfg(target_os = "macos")]
     return macos::apps::is_self(path);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "android")]
+    return path == "io.github.rauven.g13studio";
+    #[cfg(not(any(target_os = "macos", target_os = "android")))]
     std::env::current_exe().is_ok_and(|p| p.to_string_lossy().to_lowercase() == path.to_lowercase())
 }
 

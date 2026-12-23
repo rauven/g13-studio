@@ -195,6 +195,11 @@ impl State {
                 }
             };
         }
+        // Plug the gamepad in now: many games only look for one when they start. It stays
+        // plugged in when the profile changes, so games don't see it come and go.
+        if p.uses_gamepad() {
+            self.sink.emit(&Output::PadPlug(p.gamepad));
+        }
         self.profile = Some(p);
         let _ = self.notices.send(Notice::BankChanged(self.bank));
     }
@@ -349,6 +354,25 @@ mod tests {
         rt.send(Command::DeviceConnected(false));
         settle(&rt);
         assert_eq!(rec.take(), vec![Output::KeyUp(B)]);
+    }
+
+    #[test]
+    fn gamepad_is_plugged_in_only_for_profiles_that_use_it() {
+        use crate::gamepad::{PadInput, PadKind};
+        let rec = Arc::new(Rec::default());
+        let rt = Runtime::start(rec.clone());
+        let mut p = profile();
+        rt.send(Command::SetProfile(Arc::new(p.clone())));
+        settle(&rt);
+        assert!(rec.take().is_empty());
+        p.gamepad = PadKind::DualShock4;
+        p.banks[0].map.insert(G13Key::StickUp, Mapping {
+            action: Action::Gamepad { inputs: vec![PadInput::LeftStickUp] },
+            ..Default::default()
+        });
+        rt.send(Command::SetProfile(Arc::new(p)));
+        settle(&rt);
+        assert_eq!(rec.take(), vec![Output::PadPlug(PadKind::DualShock4)]);
     }
 
     #[test]

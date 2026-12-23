@@ -2,6 +2,7 @@
 
 use crate::theme::{self, Icon, Pal, AMBER};
 use eframe::egui::{self, DragValue, RichText};
+use g13_core::gamepad::{PadInput, PadKind};
 use g13_core::keycodes::{canonical_name, display_key, is_modifier, vk_from_name, KEYS};
 use g13_core::keys::G13Key;
 use g13_core::model::*;
@@ -24,6 +25,8 @@ pub struct EditorState {
     /// Modifiers held so far while recording, so Shift (or Ctrl+Shift) on its own
     /// records when released.
     pub held_mods: egui::Modifiers,
+    /// See [`g13_platform::gamepad_problem`].
+    pub gamepad_problem: Option<(&'static str, Option<&'static str>)>,
 }
 
 impl EditorState {
@@ -38,9 +41,10 @@ impl EditorState {
 }
 
 /// Action types in the order shown, with their short names.
-const KINDS: [(&str, &str); 8] = [
+const KINDS: [(&str, &str); 9] = [
     ("Not mapped", "None"),
     ("Key / combination", "Key"),
+    ("Gamepad", "Gamepad"),
     ("Type text", "Text"),
     ("Macro", "Macro"),
     ("Mouse", "Mouse"),
@@ -52,6 +56,7 @@ const KINDS: [(&str, &str); 8] = [
 fn default_action(kind: &str) -> Option<Action> {
     Some(match kind {
         "Key / combination" => Action::Keys { keys: Vec::new() },
+        "Gamepad" => Action::Gamepad { inputs: Vec::new() },
         "Type text" => Action::Text { text: String::new(), press_ms: 10, gap_ms: 15 },
         "Mouse" => Action::Mouse(MouseAction::default()),
         "Media" => Action::Media { command: MediaCommand::PlayPause },
@@ -190,6 +195,7 @@ fn pos_editor(ui: &mut egui::Ui, id: &str, p: &mut MousePos) {
         });
 }
 
+#[cfg(not(target_os = "android"))]
 fn browse_program() -> Option<String> {
     if cfg!(target_os = "macos") {
         return rfd::FileDialog::new()
@@ -206,9 +212,28 @@ fn browse_program() -> Option<String> {
         .map(|p| p.to_string_lossy().into_owned())
 }
 
-/// Edit the mapping of `key` in place. Lays out as: action type, then action
+/// A button that lets the user choose a program; on Android, one of the open apps.
+fn program_button(ui: &mut egui::Ui, path: &mut String) {
+    #[cfg(not(target_os = "android"))]
+    if ui.button("Browse…").clicked() {
+        if let Some(p) = browse_program() {
+            *path = p;
+        }
+    }
+    #[cfg(target_os = "android")]
+    ui.menu_button("Open apps", |ui| {
+        for (name, package) in g13_platform::windowed_apps() {
+            if ui.button(name).clicked() {
+                *path = package;
+                ui.close();
+            }
+        }
+    });
+}
+
+/// Edit the mapping of `key` in place; `pad` is the profile's gamepad. Lays out as: action type, then action
 /// details on the left and timing on the right.
-pub fn mapping_editor(ui: &mut egui::Ui, key: G13Key, slot: &mut Option<Mapping>, st: &mut EditorState) {
+pub fn mapping_editor(ui: &mut egui::Ui, key: G13Key, slot: &mut Option<Mapping>, pad: &mut PadKind, st: &mut EditorState) {
     if key.bank_index().is_some() {
         ui.label(format!("Switches to bank {}.", key.name()));
         return;
@@ -219,7 +244,7 @@ pub fn mapping_editor(ui: &mut egui::Ui, key: G13Key, slot: &mut Option<Mapping>
     {
         let mut kind = kind_of(slot);
         let options: Vec<(&str, &str)> = KINDS.to_vec();
-        if theme::choice_grid(ui, &mut kind, &options, if wide { 8 } else { 4 }) {
+        if theme::choice_grid(ui, &mut kind, &options, if wide { 9 } else { 3 }) {
             st.stop_recording();
             match default_action(kind) {
                 Some(a) => {
@@ -237,7 +262,7 @@ pub fn mapping_editor(ui: &mut egui::Ui, key: G13Key, slot: &mut Option<Mapping>
 
     if !wide {
         // Narrow (side panel): everything in one column.
-        action_details(ui, m, st);
+        action_details(ui, m, pad, st);
         ui.add_space(10.0);
         ui.separator();
         ui.add_space(4.0);
@@ -249,7 +274,7 @@ pub fn mapping_editor(ui: &mut egui::Ui, key: G13Key, slot: &mut Option<Mapping>
         // ---- Details --------------------------------------------------
         ui.vertical(|ui| {
             ui.set_width((ui.available_width() - timing_w - 24.0).max(320.0));
-            action_details(ui, m, st);
+            action_details(ui, m, pad, st);
         });
         ui.separator();
         // ---- Timing ---------------------------------------------------
@@ -260,9 +285,10 @@ pub fn mapping_editor(ui: &mut egui::Ui, key: G13Key, slot: &mut Option<Mapping>
     });
 }
 
-fn action_details(ui: &mut egui::Ui, m: &mut Mapping, st: &mut EditorState) {
+fn action_details(ui: &mut egui::Ui, m: &mut Mapping, pad: &mut PadKind, st: &mut EditorState) {
     match &mut m.action {
         Action::Keys { keys } => keys_editor(ui, keys, st),
+        Action::Gamepad { inputs } => gamepad_editor(ui, inputs, pad, st.gamepad_problem),
         Action::Text { text, press_ms, gap_ms } => {
             ui.add(egui::TextEdit::multiline(text).desired_rows(4).desired_width(f32::INFINITY)
                 .hint_text("Text to type"));
@@ -284,15 +310,14 @@ fn action_details(ui: &mut egui::Ui, m: &mut Mapping, st: &mut EditorState) {
             ui.horizontal(|ui| {
                 // The button first, so the field gets exactly what's left.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Browse…").clicked() {
-                        if let Some(p) = browse_program() {
-                            *path = p;
-                        }
-                    }
-                    ui.add(egui::TextEdit::singleline(path).hint_text("Program, document or URL").desired_width(f32::INFINITY));
+                    program_button(ui, path);
+                    let hint = if cfg!(target_os = "android") { "App package or URL" } else { "Program, document or URL" };
+                    ui.add(egui::TextEdit::singleline(path).hint_text(hint).desired_width(f32::INFINITY));
                 });
             });
-            ui.add(egui::TextEdit::singleline(args).hint_text("Arguments (optional)").desired_width(f32::INFINITY));
+            if !cfg!(target_os = "android") {
+                ui.add(egui::TextEdit::singleline(args).hint_text("Arguments (optional)").desired_width(f32::INFINITY));
+            }
         }
         Action::Macro { steps } => macro_editor(ui, steps, st),
         Action::Script { function } => {
@@ -331,7 +356,7 @@ fn timing(ui: &mut egui::Ui, m: &mut Mapping) {
     }
     match &mut m.trigger {
         Trigger::Once { stop_on_release } => match &m.action {
-            Action::Keys { .. } | Action::Mouse(MouseAction { op: ButtonOp::Click, button: Some(_), .. }) => {}
+            Action::Keys { .. } | Action::Gamepad { .. } | Action::Mouse(MouseAction { op: ButtonOp::Click, button: Some(_), .. }) => {}
             _ => { theme::toggle(ui, stop_on_release, "Stop on release"); }
         },
         Trigger::Repeat { count, press_ms, gap_ms, stop_on_release } => {
@@ -428,10 +453,40 @@ fn keys_editor(ui: &mut egui::Ui, keys: &mut Vec<String>, st: &mut EditorState) 
     keys.sort_by_key(|k| vk_from_name(k).map_or(1, |vk| if is_modifier(vk) { 0 } else { 1 }));
 }
 
+/// Which gamepad the profile emulates, and what this key presses on it.
+fn gamepad_editor(ui: &mut egui::Ui, inputs: &mut Vec<PadInput>, pad: &mut PadKind, problem: Option<(&str, Option<&str>)>) {
+    if let Some((text, link)) = problem {
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(AMBER, text);
+            if let Some(url) = link {
+                ui.hyperlink_to("Download it", url);
+            }
+        });
+    }
+    let kinds: Vec<(PadKind, &str)> = PadKind::ALL.iter().map(|k| (*k, k.label())).collect();
+    ui.horizontal(|ui| {
+        theme::segmented(ui, pad, &kinds);
+        ui.label(RichText::new("for the whole profile").color(Pal::of(ui).muted()));
+    });
+    for (group, all) in PadInput::GROUPS {
+        ui.add_space(4.0);
+        ui.label(RichText::new(group).color(Pal::of(ui).muted()));
+        ui.horizontal_wrapped(|ui| {
+            for i in all {
+                let on = inputs.contains(i);
+                if ui.add(egui::Button::new(i.button_label(*pad)).selected(on)).clicked() {
+                    if on { inputs.retain(|x| x != i) } else { inputs.push(*i) }
+                }
+            }
+        });
+    }
+}
+
 fn mouse_editor(ui: &mut egui::Ui, ma: &mut MouseAction, st: &mut EditorState) {
     ui.horizontal(|ui| {
         let mut moving = ma.move_to.is_some();
-        if ui.checkbox(&mut moving, "Move to").changed() {
+        // Android can't move the pointer to a position.
+        if (moving || !cfg!(target_os = "android")) && ui.checkbox(&mut moving, "Move to").changed() {
             ma.move_to = moving.then(|| MousePos { x: 50.0, y: 50.0, unit: PosUnit::Percent });
         }
         if let Some(p) = &mut ma.move_to {
@@ -496,11 +551,7 @@ fn step_params(ui: &mut egui::Ui, i: usize, op: &mut StepOp) {
         StepOp::Media { command } => media_picker(ui, ("step-media", i), command),
         StepOp::Launch { path, .. } => {
             ui.add(egui::TextEdit::singleline(path).desired_width(160.0).hint_text("program"));
-            if ui.small_button("Browse").clicked() {
-                if let Some(p) = browse_program() {
-                    *path = p;
-                }
-            }
+            program_button(ui, path);
         }
         StepOp::Wait => {}
     }
@@ -613,10 +664,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn program_editor_fits_the_side_panel() {
+    fn editors_fit_the_side_panel() {
+        fits_the_side_panel(Action::Launch { path: String::new(), args: String::new() });
+        fits_the_side_panel(Action::Gamepad { inputs: vec![PadInput::A] });
+    }
+
+    fn fits_the_side_panel(action: Action) {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
-        let action = Action::Launch { path: String::new(), args: String::new() };
         let mut slot = Some(Mapping { action, ..Default::default() });
         let mut st = EditorState::default();
         let mut widths = Vec::new();
@@ -625,7 +680,7 @@ mod tests {
                 let r = egui::SidePanel::right("p").default_width(460.0).show(ctx, |ui| {
                     ui.spacing_mut().button_padding.x = 12.0;
                     egui::ScrollArea::vertical().auto_shrink([false, false])
-                        .show(ui, |ui| mapping_editor(ui, G13Key::G4, &mut slot, &mut st));
+                        .show(ui, |ui| mapping_editor(ui, G13Key::G4, &mut slot, &mut PadKind::default(), &mut st));
                 });
                 widths.push(r.response.rect.width());
             });

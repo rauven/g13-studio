@@ -10,10 +10,20 @@ license.workspace = true
 crossbeam-channel = "0.5.17"
 g13-core.workspace = true
 fontdue = "0.9"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
 hidapi = { version = "2.6.7", features = ["macos-shared-device"] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22.4"
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
+vigem-client = { version = "0.1.4", features = ["unstable_ds4"] }
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_Security", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_ToolHelp", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_SystemInformation", "Win32_UI_Shell", "Win32_System_LibraryLoader"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_UI_Input_XboxController"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"

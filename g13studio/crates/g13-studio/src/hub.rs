@@ -41,6 +41,8 @@ pub struct Live {
     pub lcore_running: bool,
     /// False while macOS blocks sending keys, until the user allows the app.
     pub output_allowed: bool,
+    /// See [`g13_platform::gamepad_problem`].
+    pub gamepad_problem: Option<(&'static str, Option<&'static str>)>,
     pub log: VecDeque<LogLine>,
 }
 
@@ -113,6 +115,7 @@ pub fn start(profiles: Vec<Profile>, settings: Settings, ctx: egui::Context) -> 
             reason: ActiveReason::Manual,
             lcore_running: false,
             output_allowed: true,
+            gamepad_problem: None,
             log: VecDeque::new(),
         }),
         runtime_tx: runtime.commands.clone(),
@@ -207,9 +210,11 @@ fn hub(shared: Arc<Shared>, device: Device, runtime: Runtime, dev_rx: Receiver<D
                     running = g13_platform::running_exes();
                     last_running = Instant::now();
                     let allowed = g13_platform::output_allowed();
+                    let gamepad_problem = g13_platform::gamepad_problem();
                     let mut live = shared.live.lock().unwrap();
-                    if live.output_allowed != allowed {
+                    if live.output_allowed != allowed || live.gamepad_problem != gamepad_problem {
                         live.output_allowed = allowed;
+                        live.gamepad_problem = gamepad_problem;
                         ctx.request_repaint();
                     }
                 }

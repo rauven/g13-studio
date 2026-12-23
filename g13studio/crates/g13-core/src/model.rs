@@ -1,5 +1,6 @@
 //! Profiles, mappings, actions and triggers (the saved data model).
 
+use crate::gamepad::{PadInput, PadKind};
 use crate::keys::G13Key;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -22,6 +23,8 @@ pub struct Profile {
     /// Button mode: the stick acts as four buttons, only one on at a time (a
     /// diagonal picks the nearer direction instead of pressing both).
     pub stick_button_mode: bool,
+    /// The gamepad that this profile's gamepad mappings press.
+    pub gamepad: PadKind,
 }
 
 impl Default for Profile {
@@ -35,6 +38,7 @@ impl Default for Profile {
             script: String::new(),
             stick_deadzone: 50,
             stick_button_mode: false,
+            gamepad: PadKind::default(),
         }
     }
 }
@@ -51,6 +55,11 @@ impl Profile {
 
     pub fn mapping(&self, bank: usize, key: G13Key) -> Option<&Mapping> {
         self.banks.get(bank).and_then(|b| b.map.get(&key))
+    }
+
+    /// Whether any key, in any bank, presses the gamepad.
+    pub fn uses_gamepad(&self) -> bool {
+        self.banks.iter().flat_map(|b| b.map.values()).any(|m| matches!(m.action, Action::Gamepad { .. }))
     }
 }
 
@@ -193,6 +202,8 @@ impl Mapping {
 pub enum Action {
     /// One key or a combination, e.g. ["Ctrl", "Shift", "S"].
     Keys { keys: Vec<String> },
+    /// Presses buttons or stick directions on the virtual gamepad.
+    Gamepad { inputs: Vec<PadInput> },
     /// Types literal text, character by character.
     Text { text: String, press_ms: u32, gap_ms: u32 },
     Mouse(MouseAction),
@@ -207,6 +218,7 @@ impl Action {
     pub fn kind_name(&self) -> &'static str {
         match self {
             Action::Keys { .. } => "Key / combination",
+            Action::Gamepad { .. } => "Gamepad",
             Action::Text { .. } => "Type text",
             Action::Mouse(_) => "Mouse",
             Action::Media { .. } => "Media",
@@ -221,6 +233,8 @@ impl Action {
         match self {
             Action::Keys { keys } if keys.is_empty() => "—".into(),
             Action::Keys { keys } => keys.iter().map(|k| crate::keycodes::display_key(k)).collect::<Vec<_>>().join("+"),
+            Action::Gamepad { inputs } if inputs.is_empty() => "—".into(),
+            Action::Gamepad { inputs } => inputs.iter().map(|i| i.label()).collect::<Vec<_>>().join("+"),
             Action::Text { text, .. } => {
                 let t: String = text.chars().take(14).collect();
                 format!("\u{201c}{}{}\u{201d}", t.replace('\n', " "), if text.chars().count() > 14 { "…" } else { "" })
@@ -531,6 +545,10 @@ mod tests {
             jitter: Jitter { enabled: true, min_ms: -50, max_ms: 50 },
             preset: None,
         });
+        assert!(!p.uses_gamepad());
+        p.gamepad = PadKind::DualShock4;
+        p.banks[2].map.insert(G13Key::G4, Mapping { action: Action::Gamepad { inputs: vec![PadInput::LeftStickUp] }, ..Default::default() });
+        assert!(p.uses_gamepad());
         p.apps.push(AppRule { exe: "game.exe".into(), when: AppWhen::Focused });
         let json = serde_json::to_string(&p).unwrap();
         let back: Profile = serde_json::from_str(&json).unwrap();

@@ -1,14 +1,17 @@
 # Builds the Mac app (Apple silicon and Intel) on GitHub's Macs, so it can be made without
-# Apple's tools. Download it from the run's page, under Artifacts.
+# Apple's tools. Download it from the run's page, under Artifacts. Publishing a release
+# builds it again and adds it to the release.
 name: Mac app
 
 on:
   push:
     paths: ["g13studio/**", ".github/workflows/mac.yml"]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # to add the app to a release
 
 jobs:
   build:
@@ -28,3 +31,8 @@ jobs:
           if-no-files-found: error
       # After the upload, so the app can be tried even if a test fails.
       - run: cargo test --locked
+      - if: github.event_name == 'release'
+        run: gh release upload "$TAG" target/G13-Studio-mac.zip --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}

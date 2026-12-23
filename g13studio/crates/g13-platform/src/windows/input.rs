@@ -1,17 +1,22 @@
 //! Output through Win32 `SendInput`.
 
+use super::gamepad::Gamepad;
 use crate::args::split_args;
 use g13_core::engine::{Output, Sink};
 use g13_core::model::{MouseButton, MousePos, PosUnit};
 use std::mem::size_of;
 use std::os::windows::process::CommandExt;
+use std::sync::Mutex;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
     SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 
-pub struct WinSink;
+#[derive(Default)]
+pub struct WinSink {
+    gamepad: Mutex<Gamepad>,
+}
 
 /// Virtual keys whose scancode needs the extended (E0) flag.
 fn is_extended(vk: u16) -> bool {
@@ -160,6 +165,13 @@ impl Sink for WinSink {
             Output::MouseDown(b) => send(&[button_event(*b, false)]),
             Output::MouseUp(b) => send(&[button_event(*b, true)]),
             Output::Wheel(n) => send(&[mouse_input(0, 0, n * 120, MOUSEEVENTF_WHEEL)]),
+            // If this fails, pressing a gamepad key tries again and reports it.
+            Output::PadPlug(kind) => {
+                let _ = self.gamepad.lock().unwrap().plug(*kind);
+                Ok(())
+            }
+            Output::PadDown(i) => self.gamepad.lock().unwrap().set(*i, true),
+            Output::PadUp(i) => self.gamepad.lock().unwrap().set(*i, false),
             Output::Launch { path, args } => launch(path, args),
             Output::Script { .. } | Output::Nop => Ok(()),
         }
@@ -179,7 +191,8 @@ mod tests {
     /// F13 does nothing in normal apps, so it's a safe live check of SendInput.
     #[test]
     fn send_inert_key() {
-        WinSink.emit(&Output::KeyDown(0x7C)).unwrap();
-        WinSink.emit(&Output::KeyUp(0x7C)).unwrap();
+        let sink = WinSink::default();
+        sink.emit(&Output::KeyDown(0x7C)).unwrap();
+        sink.emit(&Output::KeyUp(0x7C)).unwrap();
     }
 }

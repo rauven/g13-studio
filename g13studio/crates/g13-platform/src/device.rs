@@ -1,4 +1,4 @@
-//! The G13 over HID (hidapi works on Windows, macOS and Linux).
+//! The G13 over HID (hidapi works on Windows, macOS and Linux; Android has its own).
 //!
 //! Reports used (all proven on hardware):
 //! - input 1: keys + stick, 8 bytes
@@ -9,6 +9,9 @@
 use crossbeam_channel::{unbounded, Receiver, Sender, TryRecvError};
 use g13_core::keys::{decode_report, InputState};
 use g13_core::memory;
+#[cfg(target_os = "android")]
+use crate::android::hid::{HidApi, HidDevice};
+#[cfg(not(target_os = "android"))]
 use hidapi::{HidApi, HidDevice};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};

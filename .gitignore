@@ -1,3 +1,10 @@
 .venv/
 target/
 __pycache__/
+/.*
+!/.gitignore
+!/.github/
+.gradle/
+/g13studio/android/app/build/
+/g13studio/android/build/
+/g13studio/android/app/src/main/jniLibs/

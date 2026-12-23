@@ -6,7 +6,7 @@ automatically with the game you're playing, from one small app.
 
 ![G13 Studio with an example profile: every key on the G13 shows what it does](docs/screenshot.png)
 
-For Windows and macOS (11 or newer), written in Rust. The device and mapping code is
+For Windows, macOS (11 or newer) and Android (10 or newer), written in Rust. The device and mapping code is
 kept apart from the system-specific code, so other platforms can be added.
 
 ## Download
@@ -20,6 +20,10 @@ the first time: choose **More info**, then **Run anyway**.
 notarized by Apple, so macOS blocks it the first time: try to open it once, then choose
 **Open Anyway** under **System Settings > Privacy & Security**. It also needs a
 [permission](#on-a-mac) to send keys.
+
+**Android:** get [G13-Studio-android.apk](https://github.com/rauven/g13-studio/releases/latest/download/G13-Studio-android.apk)
+and open it; Android asks you to allow installing apps from your browser or file manager.
+It needs a USB port that takes accessories (USB OTG) and [Shizuku](#on-android).
 
 ## Build it yourself
 
@@ -43,6 +47,28 @@ macos/build-app.sh
 `macos/build-app.sh --universal` builds for both Apple silicon and Intel, and makes a
 zip to share. The app isn't notarized by Apple, so other people have to allow it under
 **System Settings > Privacy & Security** the first time.
+
+For Android you need Java 17, the Android SDK and NDK, and `cargo install cargo-ndk`. This
+builds `g13studio/target/G13-Studio-android.apk`:
+
+```sh
+cd g13studio
+android/build-app.sh
+```
+
+### On GitHub
+
+Every push builds all three apps; download them from the run's page under **Actions**.
+Publishing a release builds them again and adds them to it.
+
+Android only installs an update over an app signed with the same key, so make one and keep
+it safe; without it, every build has to be installed from scratch, which loses the profiles:
+
+```sh
+keytool -genkeypair -keystore g13studio.keystore -alias g13studio -keyalg RSA -validity 10000
+base64 < g13studio.keystore | gh secret set ANDROID_KEYSTORE_BASE64
+gh secret set ANDROID_KEYSTORE_PASSWORD
+```
 
 ## Using it
 
@@ -73,6 +99,34 @@ may react to G-keys. The app shows a warning when it's running.
 - **Keys.** Win is Cmd and Alt is Option. Caps Lock, F21-F24 and the Stop media key
   can't be sent. Shortcuts that macOS takes first, such as Cmd+Tab or Cmd+Q, can't be
   recorded; add their keys from the list instead.
+
+### On Android
+
+- **Shizuku.** Android doesn't let apps send keys to other apps.
+  [Shizuku](https://shizuku.rikka.app/) gives G13 Studio that access without rooting:
+  install it, start it by following its instructions (on Android 11 or newer that takes no
+  computer), then tap **Set up…** in G13 Studio's status bar and allow it. Unless the device
+  is rooted, Shizuku has to be started again after every reboot.
+- **Plugging in.** Android asks once whether G13 Studio may use the G13. It keeps working
+  behind your game; the notification has a **Quit** button, and swiping the app away quits it
+  too.
+- **Profiles** can be moved from a computer with Export and Import. Programs have to be
+  chosen again.
+- **What's different.** Typed text is limited to the characters on a US keyboard, and moving
+  the pointer to a position doesn't work.
+
+### Gamepad
+
+A key can press buttons or push a stick on a virtual gamepad, which games see as a real
+Xbox 360 or DualShock 4 controller. Choose **Gamepad** as a key's action, then what it
+presses. To steer with a stick, give four keys (or the G13's stick directions) **Left
+stick** Up, Down, Left and Right: each pushes the stick all the way, and two together make a
+diagonal. The kind of gamepad is chosen per profile.
+
+- **Windows** needs the free [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases/latest)
+  driver.
+- **Android** needs nothing besides Shizuku.
+- **macOS** only lets apps approved by Apple create gamepads, so there these keys do nothing.
 
 ## Examples
 
@@ -113,7 +167,7 @@ The profile in the screenshots shows a few things you can put on a key:
   active window with a 3 s countdown, or choose from open windows), "while in front"
   or "while running". Otherwise the default profile is used.
 - **Banks**: M1–M3 switch between three sets of mappings, each with its own backlight colour.
-- **Actions**: key or combination; typed text (press/gap ms, Unicode so any layout
+- **Actions**: key or combination; [gamepad](#gamepad) buttons and sticks; typed text (press/gap ms, Unicode so any layout
   works); mouse move (px or %) and/or click / press / release of any button;
   media keys; launch a program; macros (step list with delays, or recorded from the
   keyboard); script functions.
@@ -136,6 +190,7 @@ The profile in the screenshots shows a few things you can put on a key:
 - **Saving to the G13's memory.** Reading works, but the write protocol is
   undocumented. It needs a USB capture of Logitech Gaming Software saving profiles.
 - Starting with the computer, custom LCD screens, and other platforms.
+- Gamepad steps in macros and scripts, and moving a gamepad stick gradually with the G13's.
 
 ## Code layout
 
@@ -143,10 +198,13 @@ Everything is in `g13studio`:
 
 - `crates/g13-core`: platform-independent: keys and report decoding, profile model,
   timing engine, scripts, runtime thread, memory format and Logitech import (unit tested).
-- `crates/g13-platform`: OS parts: HID device (hidapi), key and mouse output
-  (`SendInput` on Windows, Quartz events on macOS), app detection.
-- `crates/g13-studio`: the egui desktop app.
+- `crates/g13-platform`: OS parts: HID device (hidapi, or USB host on Android), key, mouse
+  and gamepad output (`SendInput` and ViGEmBus on Windows, Quartz events on macOS, uinput on
+  Android), app detection.
+- `crates/g13-studio`: the egui app.
 - `macos`: the script and `Info.plist` that make the Mac app.
+- `android`: the script and Gradle project that make the Android app. Its Java code covers what
+  Rust can't reach: USB, Shizuku, files and staying alive in the background.
 
 The app icon (`g13studio.ico`, `g13studio.icns` and `icon.png` in `crates/g13-studio/assets`) is drawn by
 `make_icon.py` in the same folder; the builds put it in the exe

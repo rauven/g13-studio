@@ -4,6 +4,7 @@
 //! [`Engine::tick`] at [`Engine::next_deadline`], and the engine emits output
 //! through a [`TrackedSink`]. That keeps it deterministic and testable.
 
+use crate::gamepad::{PadInput, PadKind};
 use crate::keycodes::vk_from_name;
 use crate::keys::G13Key;
 use crate::model::*;
@@ -23,6 +24,10 @@ pub enum Output {
     MouseDown(MouseButton),
     MouseUp(MouseButton),
     Wheel(i32),
+    /// Make sure this gamepad is plugged in, so games find it before a key is pressed.
+    PadPlug(PadKind),
+    PadDown(PadInput),
+    PadUp(PadInput),
     Launch { path: String, args: String },
     /// Call a function in the profile script.
     Script { function: String, key: G13Key },
@@ -37,6 +42,7 @@ impl Output {
             Output::KeyDown(vk) => Some(Output::KeyUp(*vk)),
             Output::CharDown(c) => Some(Output::CharUp(*c)),
             Output::MouseDown(b) => Some(Output::MouseUp(*b)),
+            Output::PadDown(i) => Some(Output::PadUp(*i)),
             _ => None,
         }
     }
@@ -317,7 +323,7 @@ fn key_vks(keys: &[String]) -> Vec<u16> {
     keys.iter().filter_map(|k| vk_from_name(k)).collect()
 }
 
-/// Mappings that are "held": keys/combos and mouse button clicks. Returns
+/// Mappings that are "held": keys/combos, gamepad inputs and mouse button clicks. Returns
 /// the outputs for press and for release.
 fn mirror_outputs(action: &Action) -> Option<(Vec<Output>, Vec<Output>)> {
     match action {
@@ -326,6 +332,9 @@ fn mirror_outputs(action: &Action) -> Option<(Vec<Output>, Vec<Output>)> {
             let downs: Vec<Output> = vks.iter().map(|v| Output::KeyDown(*v)).collect();
             let ups = vks.iter().rev().map(|v| Output::KeyUp(*v)).collect();
             Some((downs, ups))
+        }
+        Action::Gamepad { inputs } => {
+            Some((inputs.iter().map(|i| Output::PadDown(*i)).collect(), inputs.iter().rev().map(|i| Output::PadUp(*i)).collect()))
         }
         Action::Mouse(MouseAction { move_to, button: Some(b), op: ButtonOp::Click, .. }) => {
             let mut downs = Vec::new();
@@ -370,6 +379,14 @@ fn expand(action: &Action, src: G13Key, hold: Option<u32>) -> Vec<Step> {
                 last.delay_ms = hold_ms;
             }
             steps.extend(vks.iter().rev().map(|v| s(Output::KeyUp(*v), 0)));
+            steps
+        }
+        Action::Gamepad { inputs } => {
+            let mut steps: Vec<Step> = inputs.iter().map(|i| s(Output::PadDown(*i), 0)).collect();
+            if let Some(last) = steps.last_mut() {
+                last.delay_ms = hold_ms;
+            }
+            steps.extend(inputs.iter().rev().map(|i| s(Output::PadUp(*i), 0)));
             steps
         }
         Action::Text { text, press_ms, gap_ms } => char_steps(text, *press_ms, *gap_ms),
@@ -600,6 +617,25 @@ mod tests {
         e.cancel_all();
         let out = rec.take();
         assert!(out.contains(&KeyUp(0x10)) && out.contains(&KeyUp(0x57)));
+        assert_eq!(e.sink().held_count(), 0);
+    }
+
+    #[test]
+    fn gamepad_inputs_are_held_repeated_and_released() {
+        let (rec, mut e, t0) = setup();
+        let action = Action::Gamepad { inputs: vec![PadInput::LeftStickUp, PadInput::LeftStickPress] };
+        let held = Mapping { action: action.clone(), ..Default::default() };
+        e.press(G13Key::G4, &held, t0);
+        assert_eq!(rec.take(), vec![PadDown(PadInput::LeftStickUp), PadDown(PadInput::LeftStickPress)]);
+        e.release(G13Key::G4, ms(t0, 500));
+        assert_eq!(rec.take(), vec![PadUp(PadInput::LeftStickPress), PadUp(PadInput::LeftStickUp)]);
+
+        let turbo = Mapping { action, trigger: Trigger::WhileHeld { press_ms: 50, gap_ms: 50 }, ..Default::default() };
+        e.press(G13Key::G4, &turbo, t0);
+        e.tick(ms(t0, 100));
+        assert_eq!(rec.take().len(), 6); // down, up, down again
+        e.cancel_all();
+        assert_eq!(rec.take().len(), 2);
         assert_eq!(e.sink().held_count(), 0);
     }
 

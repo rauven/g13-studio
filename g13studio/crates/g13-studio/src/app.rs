@@ -18,8 +18,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-/// Some wording differs on a Mac.
+/// Some wording differs on a Mac and on Android.
 const MAC: bool = cfg!(target_os = "macos");
+const ANDROID: bool = cfg!(target_os = "android");
 
 /// Tabs of the side panel.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -309,18 +310,21 @@ impl StudioApp {
         egui::TopBottomPanel::top("top").exact_height(56.0).frame(frame).show(ctx, |ui| {
             let Some(idx) = self.selected_idx() else { return };
             let full = ui.max_rect();
+            let narrow = full.width() < 760.0; // a phone held upright
             ui.horizontal_centered(|ui| {
-                ui.label(theme::caps("G13 Studio", 15.0, pal.text()));
+                if !narrow {
+                    ui.label(theme::caps("G13 Studio", 15.0, pal.text()));
+                }
             });
             // Profile and bank, centred in the bar (or after the title when narrow).
-            let group_w = 420.0;
-            let left = if full.width() > 1000.0 { full.center().x - group_w / 2.0 } else { full.left() + 140.0 };
+            let group_w = if narrow { 350.0 } else { 420.0 };
+            let left = if narrow { full.left() } else if full.width() > 1000.0 { full.center().x - group_w / 2.0 } else { full.left() + 140.0 };
             let group = egui::Rect::from_min_size(egui::pos2(left, full.top()), egui::vec2(group_w, full.height()));
             ui.scope_builder(egui::UiBuilder::new().max_rect(group).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
                 let name = self.profiles[idx].name.clone();
                 egui::ComboBox::from_id_salt("profile-switch")
                     .selected_text(RichText::new(&name).font(theme::bold(14.5)))
-                    .width(250.0)
+                    .width(if narrow { 180.0 } else { 250.0 })
                     .height(480.0)
                     .show_ui(ui, |ui| {
                         ui.set_min_width(270.0);
@@ -370,7 +374,7 @@ impl StudioApp {
                 }
                 ui.add_space(6.0);
                 let mut out = self.settings.output_enabled;
-                let label = if out { "Output" } else { "Output paused" };
+                let label = if out || narrow { "Output" } else { "Output paused" };
                 if theme::toggle(ui, &mut out, label).changed() {
                     self.settings.output_enabled = out;
                 }
@@ -444,11 +448,19 @@ impl StudioApp {
                     Some(n) => format!("Using {n}, bank M{} ({why})", live_bank + 1),
                     None => "No profile in use".into(),
                 };
-                ui.label(small(text, pal.muted()));
+                // A narrow window only has room for one of the two.
+                if output_allowed || ui.available_width() > 760.0 {
+                    ui.label(small(text, pal.muted()));
+                }
                 if !output_allowed {
                     ui.add_space(14.0);
-                    ui.label(small("macOS is blocking keys and clicks from G13 Studio".into(), AMBER));
-                    if ui.small_button("Allow…").on_hover_text("Turn on G13 Studio under Privacy & Security > Accessibility").clicked() {
+                    let (text, button, tip) = if ANDROID {
+                        ("Keys aren't sent until Shizuku is running", "Set up…", "Open Shizuku, or let G13 Studio use it")
+                    } else {
+                        ("macOS is blocking keys and clicks from G13 Studio", "Allow…", "Turn on G13 Studio under Privacy & Security > Accessibility")
+                    };
+                    ui.label(small(text.into(), AMBER));
+                    if ui.small_button(button).on_hover_text(tip).clicked() {
                         g13_platform::open_output_settings();
                     }
                 }
@@ -504,6 +516,7 @@ impl StudioApp {
         let Some(idx) = self.selected_idx() else { return };
         let pal = Pal::of_ctx(ctx);
         self.refresh_script_check(idx);
+        self.editor.gamepad_problem = self.shared.live.lock().unwrap().gamepad_problem;
         let frame = egui::Frame::new().fill(pal.surface()).inner_margin(egui::Margin { left: 18, right: 18, top: 4, bottom: 12 })
             .stroke(egui::Stroke::new(1.0, pal.border()));
         let mut close = false;
@@ -668,7 +681,7 @@ impl StudioApp {
         }
         ui.add_space(8.0);
         egui::ScrollArea::vertical().id_salt("editor-scroll").auto_shrink([false, false]).show(ui, |ui| {
-            mapping_editor(ui, key, &mut slot, &mut self.editor);
+            mapping_editor(ui, key, &mut slot, &mut self.profiles[idx].gamepad, &mut self.editor);
         });
         if slot != before {
             let p = &mut self.profiles[idx];
@@ -860,11 +873,14 @@ impl StudioApp {
         ui.add_space(6.0);
         let mut add: Option<String> = None;
         ui.horizontal(|ui| {
+            #[cfg(not(target_os = "android"))]
             if ui.button("Browse for program…").clicked() {
                 add = rfd::FileDialog::new().add_filter("Programs", g13_platform::PROGRAM_EXTENSIONS)
                     .pick_file().map(|p| p.to_string_lossy().into_owned());
             }
             match self.pick_app_at {
+                // The app doesn't run its window behind another one there.
+                _ if ANDROID => {}
                 Some(at) => {
                     let left = at.saturating_duration_since(Instant::now());
                     ui.add(theme::primary(ui, &format!("Switch to the game… {}", left.as_secs() + 1)));
@@ -892,7 +908,7 @@ impl StudioApp {
         }
         ui.ctx().request_repaint_after(Duration::from_secs(2));
         ui.add_space(10.0);
-        theme::section(ui, if MAC { "OPEN APPS" } else { "OPEN WINDOWS" });
+        theme::section(ui, if MAC || ANDROID { "OPEN APPS" } else { "OPEN WINDOWS" });
         let pal = Pal::of(ui);
         let added: Vec<String> = self.profiles[idx].apps.iter().map(|r| r.exe.to_lowercase()).collect();
         for (title, exe) in &self.open_windows.0 {
@@ -1010,7 +1026,7 @@ impl StudioApp {
             });
             ui.add_space(6.0);
             theme::section(ui, "APPEARANCE");
-            let modes = [(ThemeMode::System, if MAC { "Match macOS" } else { "Match Windows" }), (ThemeMode::Light, "Light"), (ThemeMode::Dark, "Dark")];
+            let modes = [(ThemeMode::System, if MAC { "Match macOS" } else if ANDROID { "Match Android" } else { "Match Windows" }), (ThemeMode::Light, "Light"), (ThemeMode::Dark, "Dark")];
             if theme::segmented(ui, &mut self.settings.theme, &modes) {
                 ui.ctx().set_theme(theme::preference(self.settings.theme));
             }
@@ -1021,15 +1037,16 @@ impl StudioApp {
                 let dir = self.store.dir().display().to_string();
                 let short = if dir.chars().count() > 46 { format!("…{}", dir.chars().skip(dir.chars().count() - 45).collect::<String>()) } else { dir.clone() };
                 ui.label(RichText::new(short).size(12.5).color(Pal::of(ui).muted())).on_hover_text(dir);
-                if ui.small_button("Open folder").clicked() {
+                if !ANDROID && ui.small_button("Open folder").clicked() {
                     let _ = std::process::Command::new(if MAC { "/usr/bin/open" } else { "explorer" }).arg(self.store.dir()).spawn();
                 }
             });
-            if MAC {
+            if MAC || ANDROID {
                 ui.add_space(10.0);
                 theme::section(ui, "PERMISSIONS");
                 ui.horizontal(|ui| {
-                    if ui.button("Open Accessibility settings…").on_hover_text("Lets G13 Studio send keys and clicks").clicked() {
+                    let label = if ANDROID { "Set up Shizuku…" } else { "Open Accessibility settings…" };
+                    if ui.button(label).on_hover_text("Lets G13 Studio send keys and clicks").clicked() {
                         g13_platform::open_output_settings();
                     }
                     let (text, color) = if g13_platform::output_allowed() { ("Allowed", Pal::of(ui).muted()) } else { ("Not allowed", AMBER) };
@@ -1080,24 +1097,42 @@ impl StudioApp {
             _ if ps.len() == self.profiles.len() => "All G13 profiles.g13profile.json".to_string(),
             _ => format!("{} G13 profiles.g13profile.json", ps.len()),
         };
+        let json = if ps.len() == 1 { serde_json::to_vec_pretty(ps[0]) } else { serde_json::to_vec_pretty(&ps) };
+        #[cfg(target_os = "android")]
+        match json {
+            Ok(j) => g13_platform::save_file(&name, &j),
+            Err(e) => self.dialog = Dialog::Message("Export failed".into(), e.to_string()),
+        }
+        #[cfg(not(target_os = "android"))]
         let Some(path) = rfd::FileDialog::new().set_file_name(name)
             .add_filter("G13 profiles", &["json"]).save_file() else { return };
-        let json = if ps.len() == 1 { serde_json::to_vec_pretty(ps[0]) } else { serde_json::to_vec_pretty(&ps) };
-        let r = json.map_err(|e| e.to_string()).and_then(|j| std::fs::write(&path, j).map_err(|e| e.to_string()));
-        match r {
+        #[cfg(not(target_os = "android"))]
+        match json.map_err(|e| e.to_string()).and_then(|j| std::fs::write(&path, j).map_err(|e| e.to_string())) {
             Ok(()) => self.shared.log(LogKind::Info, format!("Exported {} profile(s) to {}", ps.len(), path.display())),
             Err(e) => self.dialog = Dialog::Message("Export failed".into(), e),
         }
     }
 
+    /// Choose files to import. On Android they arrive later, see `update`.
     fn import_file(&mut self) {
-        let Some(paths) = rfd::FileDialog::new().add_filter("G13 profiles", &["json"]).pick_files() else { return };
+        #[cfg(target_os = "android")]
+        g13_platform::pick_files();
+        #[cfg(not(target_os = "android"))]
+        if let Some(paths) = rfd::FileDialog::new().add_filter("G13 profiles", &["json"]).pick_files() {
+            self.offer_import(paths.iter().map(|path| {
+                let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                (file, std::fs::read(path).map_err(|e| e.to_string()))
+            }).collect());
+        }
+    }
+
+    /// Show what's in the chosen files (name and content), for the user to pick from.
+    fn offer_import(&mut self, files: Vec<(String, Result<Vec<u8>, String>)>) {
         let mut profiles = Vec::new();
         let mut errors = Vec::new();
         let mut sources = Vec::new();
-        for path in &paths {
-            let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            match std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| parse_profiles(&b)) {
+        for (file, content) in files {
+            match content.and_then(|b| parse_profiles(&b)) {
                 Ok(ps) => {
                     sources.push(format!("{file}: {} profile(s)", ps.len()));
                     profiles.extend(ps);
@@ -1361,7 +1396,19 @@ impl eframe::App for StudioApp {
         visuals.panel_fill.to_normalized_gamma_f32()
     }
 
+    #[cfg(target_os = "android")]
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        crate::android::fit_screen(ctx, input);
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(target_os = "android")]
+        {
+            let files: Vec<_> = std::iter::from_fn(g13_platform::take_file).collect();
+            if !files.is_empty() {
+                self.offer_import(files);
+            }
+        }
         static CLOSE_HOOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !CLOSE_HOOKED.load(std::sync::atomic::Ordering::Relaxed) && std::env::var_os("G13_STUDIO_SCREENSHOT").is_none() && g13_platform::tray_on_close("G13 Studio") {
             CLOSE_HOOKED.store(true, std::sync::atomic::Ordering::Relaxed);

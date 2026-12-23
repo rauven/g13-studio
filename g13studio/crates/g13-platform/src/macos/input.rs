@@ -18,6 +18,9 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+/// Creating a virtual gamepad takes an entitlement that Apple grants to few developers.
+pub const NO_GAMEPAD: &str = "macOS doesn't let G13 Studio act as a gamepad. These keys work on Windows and Android.";
+
 #[derive(Default)]
 pub struct MacSink {
     state: Mutex<State>,
@@ -255,7 +258,8 @@ impl Sink for MacSink {
     fn emit(&self, out: &Output) -> Result<(), String> {
         match out {
             Output::Launch { path, args } => return launch(path, args),
-            Output::Script { .. } | Output::Nop => return Ok(()),
+            Output::PadDown(_) => return Err(NO_GAMEPAD.into()),
+            Output::PadPlug(_) | Output::PadUp(_) | Output::Script { .. } | Output::Nop => return Ok(()),
             _ => {}
         }
         let mut st = self.state.lock().unwrap();
@@ -268,7 +272,7 @@ impl Sink for MacSink {
             Output::MouseDown(b) => button(&mut st, *b, true),
             Output::MouseUp(b) => button(&mut st, *b, false),
             Output::Wheel(n) => wheel(&st, *n),
-            Output::Launch { .. } | Output::Script { .. } | Output::Nop => Ok(()),
+            _ => Ok(()), // handled above
         };
         // macOS drops events silently, so say why nothing happened.
         if sent.is_ok() && !access::output_allowed_cached() {
