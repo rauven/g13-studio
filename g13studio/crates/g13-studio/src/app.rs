@@ -1025,6 +1025,17 @@ impl StudioApp {
                     let _ = std::process::Command::new(if MAC { "/usr/bin/open" } else { "explorer" }).arg(self.store.dir()).spawn();
                 }
             });
+            if MAC {
+                ui.add_space(10.0);
+                theme::section(ui, "PERMISSIONS");
+                ui.horizontal(|ui| {
+                    if ui.button("Open Accessibility settings…").on_hover_text("Lets G13 Studio send keys and clicks").clicked() {
+                        g13_platform::open_output_settings();
+                    }
+                    let (text, color) = if g13_platform::output_allowed() { ("Allowed", Pal::of(ui).muted()) } else { ("Not allowed", AMBER) };
+                    ui.label(RichText::new(text).size(12.5).color(color));
+                });
+            }
             ui.add_space(10.0);
             theme::section(ui, "G13 MEMORY");
             ui.horizontal(|ui| {

@@ -15,7 +15,11 @@ kept apart from the system-specific code, so other platforms can be added.
 and run it; there's nothing to install. The exe isn't signed, so Windows may warn you
 the first time: choose **More info**, then **Run anyway**.
 
-**Mac:** build the app yourself, as described below.
+**Mac:** get [G13-Studio-mac.zip](https://github.com/rauven/g13-studio/releases/latest/download/G13-Studio-mac.zip)
+(Apple silicon and Intel), unzip it and move G13 Studio to Applications. The app isn't
+notarized by Apple, so macOS blocks it the first time: try to open it once, then choose
+**Open Anyway** under **System Settings > Privacy & Security**. It also needs a
+[permission](#on-a-mac) to send keys.
 
 ## Build it yourself
 
@@ -58,8 +62,9 @@ may react to G-keys. The app shows a warning when it's running.
 
 - **Permission.** macOS only lets G13 Studio send keys and clicks once you turn it on
   under **System Settings > Privacy & Security > Accessibility**. It asks the first
-  time, and the status bar says so while it's blocked. If macOS also refuses access to
-  the G13 itself, allow the app under **Input Monitoring** and reopen it.
+  time, and the status bar says so while it's blocked. To get back to that page, use
+  **Settings > Open Accessibility settings…** in the app. If macOS also refuses access
+  to the G13 itself, allow the app under **Input Monitoring** and reopen it.
 - **After rebuilding**, macOS treats the app as a new one: remove G13 Studio from the
   Accessibility list with the minus button, then add it again. (Signing with your own
   certificate, by setting `CODESIGN_IDENTITY`, avoids this.)
