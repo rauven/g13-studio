@@ -29,14 +29,7 @@ impl Gamepad {
             self.target = None; // unplugs it
         }
         if self.target.is_none() {
-            if !driver_installed() {
-                return Err(NO_DRIVER.into());
-            }
-            self.target = Some(connect(kind).or_else(|_| {
-                // Windows takes a moment to remove a gamepad of the other kind.
-                std::thread::sleep(Duration::from_millis(500));
-                connect(kind)
-            })?);
+            self.target = Some(connect(kind)?);
             self.update()?;
         }
         Ok(())
@@ -159,7 +152,8 @@ mod tests {
         assert_eq!(d.buttons, 1 | 1 << 5 | 1 << 11);
     }
 
-    /// Needs the ViGEmBus driver: `cargo test -- --ignored gamepad_reaches_windows`.
+    /// Needs the ViGEmBus driver, and not Windows Server, which has no Xbox 360 driver:
+    /// `cargo test -- --ignored gamepad_reaches_windows`.
     #[test]
     #[ignore]
     fn gamepad_reaches_windows() {
