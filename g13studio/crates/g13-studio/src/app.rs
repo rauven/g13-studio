@@ -455,7 +455,7 @@ impl StudioApp {
                 if !output_allowed {
                     ui.add_space(14.0);
                     let (text, button, tip) = if ANDROID {
-                        ("Keys aren't sent until Shizuku is running", "Set up…", "Open Shizuku, or let G13 Studio use it")
+                        ("Keys aren't sent until Shizuku is set up", "Set up…", "Open Shizuku, or let G13 Studio use it")
                     } else {
                         ("macOS is blocking keys and clicks from G13 Studio", "Allow…", "Turn on G13 Studio under Privacy & Security > Accessibility")
                     };
