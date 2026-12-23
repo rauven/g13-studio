@@ -1,7 +1,8 @@
 //! The virtual gamepad, through the ViGEmBus driver (which the user installs).
 
 use g13_core::gamepad::{PadInput::{self, *}, PadKind, PadState};
-use vigem_client::{Client, DS4Report, DualShock4Wired, TargetId, XButtons, XGamepad, Xbox360Wired};
+use std::time::Duration;
+use vigem_client::{Client, DS4Report, Error, DualShock4Wired, TargetId, XButtons, XGamepad, Xbox360Wired};
 
 const NO_DRIVER: &str = "Gamepads need the ViGEmBus driver";
 
@@ -41,15 +42,25 @@ impl Gamepad {
     }
 
     fn update(&mut self) -> Result<(), String> {
-        let sent = match &mut self.target {
-            Some(Target::Xbox(t)) => t.update(&xbox_report(self.state)),
-            Some(Target::DualShock(t)) => t.update(&dualshock_report(self.state)),
-            None => return Ok(()),
-        };
-        sent.map_err(|e| {
-            self.target = None; // plug it in again next time
-            format!("The gamepad stopped working: {e}")
-        })
+        // The driver has no request from Windows to answer right now: normal between two
+        // polls, just after plugging in, or while no program listens to the gamepad.
+        const NOT_POLLED: Error = Error::WinError(259);
+        for _ in 0..4 {
+            let sent = match &mut self.target {
+                Some(Target::Xbox(t)) => t.update(&xbox_report(self.state)),
+                Some(Target::DualShock(t)) => t.update(&dualshock_report(self.state)),
+                None => return Ok(()),
+            };
+            match sent {
+                Ok(()) => return Ok(()),
+                Err(NOT_POLLED) => std::thread::sleep(Duration::from_millis(5)),
+                Err(e) => {
+                    self.target = None; // plug it in again next time
+                    return Err(format!("The gamepad stopped working: {e}"));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -151,10 +162,10 @@ mod tests {
         pad.plug(PadKind::DualShock4).unwrap();
         pad.set(LeftStickUp, true).unwrap();
         pad.plug(PadKind::Xbox360).unwrap();
-        std::thread::sleep(std::time::Duration::from_secs(2)); // Windows sets the device up
+        std::thread::sleep(Duration::from_secs(2)); // Windows sets the device up
         pad.set(LeftStickRight, true).unwrap();
         pad.set(A, true).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(200));
         let mut state: XINPUT_STATE = unsafe { std::mem::zeroed() };
         assert_eq!(unsafe { XInputGetState(0, &mut state) }, 0, "no gamepad found");
         let g = state.Gamepad;

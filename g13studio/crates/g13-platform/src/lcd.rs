@@ -72,11 +72,14 @@ fn font_files() -> Vec<String> {
         let dir = "/System/Library/Fonts";
         return vec![format!("{dir}/Supplemental/Arial Bold.ttf"), format!("{dir}/Supplemental/Arial.ttf"), format!("{dir}/Helvetica.ttc")];
     }
+    if cfg!(target_os = "android") {
+        return ["Roboto-Bold.ttf", "Roboto-Regular.ttf", "DroidSans.ttf"].iter().map(|f| format!("/system/fonts/{f}")).collect();
+    }
     let dir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
     ["segoeuib.ttf", "arialbd.ttf", "segoeui.ttf", "arial.ttf"].iter().map(|f| format!("{dir}\\Fonts\\{f}")).collect()
 }
 
-/// A bold system font (Segoe UI or Arial); None if none is found.
+/// A bold system font (Segoe UI, Arial or Roboto); None if none is found.
 fn font() -> Option<&'static fontdue::Font> {
     static FONT: OnceLock<Option<fontdue::Font>> = OnceLock::new();
     FONT.get_or_init(|| {
