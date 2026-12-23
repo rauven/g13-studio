@@ -47,7 +47,9 @@ final class Bridge {
     private static UsbInterface usbInterface;
     private static UsbEndpoint usbOut;
     private static UsbRequest usbRequest;
-    private static final ByteBuffer usbBuffer = ByteBuffer.allocateDirect(64);
+    /** Exactly one packet long. A G13 report fills a whole packet, so a longer read would only
+     * finish after several reports, leaving keys and the stick stuck until then. */
+    private static ByteBuffer usbBuffer;
     private static boolean usbWaiting;
     /** The device we last asked the user about, so that we ask once each time it's plugged in. */
     private static String usbAsked;
@@ -83,6 +85,9 @@ final class Bridge {
                 } else {
                     usbOut = e;
                 }
+            }
+            if (in != null) {
+                usbBuffer = ByteBuffer.allocateDirect(in.getMaxPacketSize());
             }
             usb = manager.openDevice(device);
             usbRequest = new UsbRequest();
