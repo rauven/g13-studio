@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/g13-core", "crates/g13-platform", "crates/g13-studio"]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"

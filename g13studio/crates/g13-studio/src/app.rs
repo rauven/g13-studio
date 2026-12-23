@@ -8,7 +8,7 @@ use crate::ui_picture::{picture, PictureInput};
 use eframe::egui::{self, RichText};
 use g13_core::keys::G13Key;
 use g13_core::memory;
-use g13_core::model::{Action, AppRule, AppWhen, Mapping, Preset, Profile, Settings, StickMode, ThemeMode};
+use g13_core::model::{Action, AppRule, AppWhen, Mapping, Preset, Profile, Settings, ThemeMode};
 use g13_core::runtime::Command;
 use g13_core::script;
 use g13_core::store::{ActiveReason, Store};
@@ -516,6 +516,13 @@ impl StudioApp {
         let Some(idx) = self.selected_idx() else { return };
         let pal = Pal::of_ctx(ctx);
         self.refresh_script_check(idx);
+        // A joystick has no keys to edit: its settings are in the Device tab.
+        if let Some(k) = self.editing.filter(|k| !self.profiles[idx].has_key(*k) || self.profiles[idx].stick_use(*k).is_some()) {
+            if self.profiles[idx].stick_use(k).is_some() {
+                self.tab = ProfileTab::Lighting;
+            }
+            self.close_editor();
+        }
         self.editor.gamepad_problem = self.shared.live.lock().unwrap().gamepad_problem;
         let frame = egui::Frame::new().fill(pal.surface()).inner_margin(egui::Margin { left: 18, right: 18, top: 4, bottom: 12 })
             .stroke(egui::Stroke::new(1.0, pal.border()));
@@ -658,46 +665,34 @@ impl StudioApp {
         let bank = self.edit_bank;
         let mut slot = self.profiles[idx].banks[bank].map.get(&key).cloned();
         let before = slot.clone();
-        let joystick = self.profiles[idx].stick_use(key).is_some();
         ui.horizontal(|ui| {
             if theme::icon_button(ui, Icon::Back, "All keys").clicked() {
                 *close = true;
             }
             let mut job = theme::caps("Edit ", 14.0, pal.text());
-            job.append(if joystick { "Joystick" } else { key.name() }, 0.0, egui::TextFormat { font_id: theme::bold(14.0), color: pal.accent(), extra_letter_spacing: 0.6, ..Default::default() });
+            job.append(key.name(), 0.0, egui::TextFormat { font_id: theme::bold(14.0), color: pal.accent(), extra_letter_spacing: 0.6, ..Default::default() });
             job.append(&format!("   M{}", bank + 1), 0.0, egui::TextFormat { font_id: theme::bold(12.0), color: pal.muted(), ..Default::default() });
             ui.label(job);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if slot.is_some() && !joystick && ui.button("Clear").clicked() {
+                if slot.is_some() && ui.button("Clear").clicked() {
                     self.editor.stop_recording();
                     slot = None;
                 }
             });
         });
-        if key.is_stick_direction() {
-            ui.add_space(4.0);
-            stick_editor(ui, &mut self.profiles[idx], self.editor.gamepad_problem);
-            if self.profiles[idx].stick() != StickMode::Buttons {
-                self.editor.stop_recording();
-                return; // the directions have no mappings of their own
-            }
-            ui.add_space(8.0);
-            theme::section(ui, key.name());
-        }
-        if key.bank_index().is_none() {
-            ui.add_space(4.0);
-            self.preset_bar(ui, &mut slot);
-            ui.add_space(4.0);
-            let mut label = slot.as_ref().map(|m| m.label.clone()).unwrap_or_default();
-            let field = egui::TextEdit::singleline(&mut label).hint_text("Name").desired_width(ui.available_width() - 10.0);
-            if ui.add_enabled(slot.is_some(), field).changed() {
-                if let Some(m) = slot.as_mut() {
-                    m.label = label;
+        // All of it scrolls, so the settings get the whole panel on a small screen.
+        egui::ScrollArea::vertical().id_salt("editor-scroll").auto_shrink([false, false]).show(ui, |ui| {
+            if key.bank_index().is_none() {
+                self.preset_bar(ui, &mut slot);
+                let mut label = slot.as_ref().map(|m| m.label.clone()).unwrap_or_default();
+                let field = egui::TextEdit::singleline(&mut label).hint_text("Name").desired_width(ui.available_width() - 10.0);
+                if ui.add_enabled(slot.is_some(), field).changed() {
+                    if let Some(m) = slot.as_mut() {
+                        m.label = label;
+                    }
                 }
             }
-        }
-        ui.add_space(8.0);
-        egui::ScrollArea::vertical().id_salt("editor-scroll").auto_shrink([false, false]).show(ui, |ui| {
+            ui.add_space(4.0);
             mapping_editor(ui, key, &mut slot, &mut self.profiles[idx].gamepad, &mut self.editor);
         });
         if slot != before {
@@ -999,6 +994,8 @@ impl StudioApp {
     }
 
     fn lighting_page(&mut self, ui: &mut egui::Ui, idx: usize) {
+        stick_editor(ui, &mut self.profiles[idx], self.editor.gamepad_problem);
+        ui.add_space(18.0);
         ui.horizontal(|ui| {
             theme::section(ui, "Backlight");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1015,8 +1012,6 @@ impl StudioApp {
         let bank = self.edit_bank;
         let p = &mut self.profiles[idx];
         crate::ui_color::backlight_picker(ui, egui::Id::new(("backlight", p.id, bank)), &mut p.colors[bank]);
-        ui.add_space(18.0);
-        stick_editor(ui, p, self.editor.gamepad_problem);
     }
 
     // ------------------------------------------------------ settings window

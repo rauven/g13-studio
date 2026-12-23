@@ -117,7 +117,7 @@ may react to G-keys. The app shows a warning when it's running.
 
 ### The stick
 
-Click the stick, or open the **Device** tab, to choose what it is:
+The **Device** tab says what the stick is:
 
 - **Button mode off**: a joystick. It moves the gamepad's left stick, its right stick, or the
   mouse, further or faster the more you push it.
