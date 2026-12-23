@@ -29,7 +29,14 @@ impl Gamepad {
             self.target = None; // unplugs it
         }
         if self.target.is_none() {
-            self.target = Some(connect(kind)?);
+            if !driver_installed() {
+                return Err(NO_DRIVER.into());
+            }
+            self.target = Some(connect(kind).or_else(|_| {
+                // Windows takes a moment to remove a gamepad of the other kind.
+                std::thread::sleep(Duration::from_millis(500));
+                connect(kind)
+            })?);
             self.update()?;
         }
         Ok(())
